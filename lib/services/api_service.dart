@@ -1,7 +1,8 @@
-﻿import 'dart:async';
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../core/constants/api_config.dart';
+
+typedef JsonObject = Map<String, dynamic>;
 
 class ApiException implements Exception {
   final String message;
@@ -26,7 +27,7 @@ class ApiService {
           'Authorization': 'Bearer $_token',
       };
 
-  Future> get(String path) async {
+  Future<JsonObject> get(String path) async {
     try {
       final res = await http
           .get(Uri.parse('${ApiConfig.baseUrl}$path'), headers: _headers)
@@ -37,8 +38,7 @@ class ApiService {
     }
   }
 
-  Future> post(
-      String path, Map<String, dynamic> body) async {
+  Future<JsonObject> post(String path, JsonObject body) async {
     try {
       final res = await http
           .post(
@@ -53,8 +53,7 @@ class ApiService {
     }
   }
 
-  Future> put(
-      String path, Map<String, dynamic> body) async {
+  Future<JsonObject> put(String path, JsonObject body) async {
     try {
       final res = await http
           .put(
@@ -69,7 +68,7 @@ class ApiService {
     }
   }
 
-  Future> delete(String path) async {
+  Future<JsonObject> delete(String path) async {
     try {
       final res = await http
           .delete(Uri.parse('${ApiConfig.baseUrl}$path'), headers: _headers)
@@ -80,9 +79,9 @@ class ApiService {
     }
   }
 
-  Map<String, dynamic> _handleResponse(http.Response res) {
+  JsonObject _handleResponse(http.Response res) {
     final decoded = res.body.isNotEmpty
-        ? jsonDecode(res.body) as Map<String, dynamic>
+        ? jsonDecode(res.body) as JsonObject
         : <String, dynamic>{};
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;

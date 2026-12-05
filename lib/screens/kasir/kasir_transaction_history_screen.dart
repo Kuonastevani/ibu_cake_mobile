@@ -2,6 +2,7 @@
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/transaction_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/common_cards.dart';
 

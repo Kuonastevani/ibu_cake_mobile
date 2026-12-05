@@ -9,6 +9,12 @@ import '../../models/transaction_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/common_cards.dart';
 
+class _ExpenseCat {
+  final String label;
+  final IconData icon;
+  const _ExpenseCat(this.label, this.icon);
+}
+
 class KasirExpenseScreen extends StatefulWidget {
   const KasirExpenseScreen({super.key});
 
@@ -24,11 +30,11 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
   String? _receiptPath;
   ExpenseModel? _editingExpense;
 
-  final List> _categories = const [
-    {'label': 'Bahan Baku', 'icon': Icons.egg_alt_outlined},
-    {'label': 'Kemasan', 'icon': Icons.inventory_2_outlined},
-    {'label': 'Operasional', 'icon': Icons.bolt_outlined},
-    {'label': 'Lainnya', 'icon': Icons.more_horiz_rounded},
+  final List<_ExpenseCat> _categories = const [
+    _ExpenseCat('Bahan Baku', Icons.egg_alt_outlined),
+    _ExpenseCat('Kemasan', Icons.inventory_2_outlined),
+    _ExpenseCat('Operasional', Icons.bolt_outlined),
+    _ExpenseCat('Lainnya', Icons.more_horiz_rounded),
   ];
 
   Future<void> _pickReceiptImage() async {
@@ -122,7 +128,6 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Summary Card Total Kas Keluar sesuai Figma #4
           SoftHighlightCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,7 +186,6 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Form Catat Pengeluaran Baru sesuai Figma #4
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -252,7 +256,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                     spacing: 8,
                     runSpacing: 8,
                     children: _categories.map((cat) {
-                      final active = _selectedCategory == cat['label'];
+                      final active = _selectedCategory == cat.label;
                       return ChoiceChip(
                         selected: active,
                         selectedColor: AppColors.primary,
@@ -260,14 +264,14 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                         label: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(cat['icon'] as IconData,
+                            Icon(cat.icon,
                                 size: 15,
                                 color: active
                                     ? Colors.white
                                     : AppColors.textPrimary),
                             const SizedBox(width: 5),
                             Text(
-                              cat['label'] as String,
+                              cat.label,
                               style: TextStyle(
                                 color: active
                                     ? Colors.white
@@ -277,8 +281,8 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                             ),
                           ],
                         ),
-                        onSelected: (_) => setState(
-                            () => _selectedCategory = cat['label'] as String),
+                        onSelected: (_) =>
+                            setState(() => _selectedCategory = cat.label),
                       );
                     }).toList(),
                   ),
@@ -383,7 +387,6 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Daftar Pengeluaran Hari Ini sesuai Figma #4
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
