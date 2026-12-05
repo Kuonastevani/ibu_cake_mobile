@@ -801,5 +801,6 @@ Future<void> main() async {
       .addHandler(router.call);
 
   final server = await io.serve(handler, InternetAddress.anyIPv4, 8080);
-  print('Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
+  stdout.writeln('Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
