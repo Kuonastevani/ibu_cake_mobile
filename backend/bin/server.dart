@@ -1,0 +1,805 @@
+﻿import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:mysql1/mysql1.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as io;
+import 'package:shelf_cors_headers/shelf_cors_headers.dart';
+import 'package:shelf_router/shelf_router.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+
+late MySqlConnection db;
+
+String _s(dynamic v) => v == null ? '' : v.toString();
+int _i(dynamic v) => v == null ? 0 : (v is int ? v : int.tryParse(v.toString()) ?? 0);
+double _d(dynamic v) =>
+    v == null ? 0.0 : (v is num ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0);
+
+Response _json(JsonMap data, {int status = 200}) => Response(
+      status,
+      body: jsonEncode(data),
+      headers: {'Content-Type': 'application/json; charset=utf-8'},
+    );
+
+String _sha256(String raw) => sha256.convert(utf8.encode(raw)).toString();
+
+Future<JsonMap?> _authUser(Request req) async {
+  final auth = req.headers['authorization'] ?? '';
+  if (!auth.startsWith('Bearer ')) return null;
+  final token = auth.substring(7).trim();
+  // Format token: userId:role:staffCode
+  final parts = token.split(':');
+  if (parts.length < 3) return null;
+  final uid = int.tryParse(parts[0]) ?? 0;
+  if (uid <= 0) return null;
+  final rows = await db.query(
+      'SELECT id, staff_code, name, role, is_active FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
+      [uid]);
+  if (rows.isEmpty) return null;
+  final r = rows.first;
+  return {
+    'id': _i(r['id']),
+    'staff_code': _s(r['staff_code']),
+    'name': _s(r['name']),
+    'role': _s(r['role']),
+  };
+}
+
+Future<void> _writeLog(
+    int userId, String role, String action, String entity, int? entityId, String desc) async {
+  await db.query(
+    'INSERT INTO activity_logs (user_id, role, action_type, entity_type, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, NOW())',
+    [userId, role, action, entity, entityId, desc],
+  );
+}
+
+Future<void> main() async {
+  final dbHost = Platform.environment['DB_HOST'] ?? '127.0.0.1';
+  final dbPort = int.tryParse(Platform.environment['DB_PORT'] ?? '3306') ?? 3306;
+  final dbUser = Platform.environment['DB_USER'] ?? 'root';
+  final dbPass = Platform.environment['DB_PASS'];
+  final dbName = Platform.environment['DB_NAME'] ?? 'rumah_ibu_cake';
+
+  db = await MySqlConnection.connect(ConnectionSettings(
+    host: dbHost,
+    port: dbPort,
+    user: dbUser,
+    password: (dbPass == null || dbPass.isEmpty) ? null : dbPass,
+    db: dbName,
+  ));
+
+  final router = Router();
+
+  router.get('/api/health', (Request req) => _json({'status': 'ok', 'service': 'Rumah Ibu Cake API'}));
+
+  // ================= AUTH =================
+  router.post('/api/auth/login', (Request req) async {
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final staffCode = _s(body['staff_code']).trim().toUpperCase();
+    final pin = _s(body['pin']).trim();
+    final expectedRole = _s(body['role']).trim();
+
+    final rows = await db.query(
+      'SELECT id, staff_code, name, pin_hash, role, is_active FROM users WHERE staff_code = ? AND is_active = 1 LIMIT 1',
+      [staffCode],
+    );
+    if (rows.isEmpty) {
+      return _json({'message': 'ID Staff tidak ditemukan.'}, status: 401);
+    }
+    final user = rows.first;
+    final storedHash = _s(user['pin_hash']);
+    final validPin = storedHash == _sha256(pin) || storedHash == pin;
+    if (!validPin) {
+      return _json({'message': 'PIN keamanan salah.'}, status: 401);
+    }
+    final role = _s(user['role']);
+    if (expectedRole.isNotEmpty && role != expectedRole) {
+      return _json({'message': 'Akun ini tidak memiliki akses peran $expectedRole.'}, status: 403);
+    }
+
+    final uid = _i(user['id']);
+    await _writeLog(uid, role, 'LOGIN', 'auth', uid, '${_s(user['name'])} masuk ke sistem.');
+    return _json({
+      'token': '$uid:$role:$staffCode',
+      'user': {
+        'id': uid,
+        'staff_code': staffCode,
+        'name': _s(user['name']),
+        'role': role,
+        'is_active': true,
+      }
+    });
+  });
+
+  // ================= PRODUCTS & STOCK =================
+  router.get('/api/products', (Request req) async {
+    final rows = await db.query('''
+      SELECT p.id, p.name, p.price, p.stock, p.is_active, p.updated_at,
+             (SELECT image_url FROM product_images WHERE product_id = p.id AND is_primary = 1 LIMIT 1) AS image_url
+      FROM products p
+      WHERE p.is_active = 1
+      ORDER BY p.id DESC
+    ''');
+    final data = rows
+        .map((r) => {
+              'id': _i(r['id']),
+              'name': _s(r['name']),
+              'price': _d(r['price']),
+              'stock': _i(r['stock']),
+              'image_url': r['image_url'] == null ? null : _s(r['image_url']),
+              'is_active': _i(r['is_active']) == 1,
+              'updated_at': _s(r['updated_at']),
+            })
+        .toList();
+    return _json({'data': data});
+  });
+
+  router.post('/api/products', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final name = _s(body['name']).trim();
+    final price = _d(body['price']);
+    final stock = _i(body['stock']);
+    final imageUrl = body['image_url']?.toString();
+
+    if (name.isEmpty || price <= 0 || stock < 0) {
+      return _json({'message': 'Nama, harga, dan stok produk harus valid.'}, status: 400);
+    }
+
+    final res = await db.query(
+      'INSERT INTO products (name, price, stock, created_by) VALUES (?, ?, ?, ?)',
+      [name, price, stock, user['id']],
+    );
+    final pid = res.insertId!;
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      await db.query(
+        'INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, 1)',
+        [pid, imageUrl],
+      );
+    }
+    await db.query(
+      'INSERT INTO stock_movements (product_id, user_id, movement_type, quantity_change, stock_before, stock_after, note, created_at) VALUES (?, ?, "initial", ?, 0, ?, "Stok awal produk baru", NOW())',
+      [pid, user['id'], stock, stock],
+    );
+    await _writeLog(user['id'], user['role'], 'CREATE_PRODUCT', 'product', pid,
+        'Menambah produk "$name" (Harga: $price, Stok: $stock)');
+
+    return _json({'message': 'Produk ditambahkan', 'id': pid}, status: 201);
+  });
+
+  router.put('/api/products/<id>', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final pid = int.tryParse(id) ?? 0;
+    final existing = await db.query('SELECT name, price, stock FROM products WHERE id = ?', [pid]);
+    if (existing.isEmpty) return _json({'message': 'Produk tidak ditemukan'}, status: 404);
+
+    final oldStock = _i(existing.first['stock']);
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final name = _s(body['name']).trim();
+    final price = _d(body['price']);
+    final stock = _i(body['stock']);
+    final imageUrl = body['image_url']?.toString();
+
+    await db.query(
+      'UPDATE products SET name = ?, price = ?, stock = ? WHERE id = ?',
+      [name, price, stock, pid],
+    );
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      await db.query('DELETE FROM product_images WHERE product_id = ?', [pid]);
+      await db.query(
+        'INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, 1)',
+        [pid, imageUrl],
+      );
+    }
+    if (oldStock != stock) {
+      await db.query(
+        'INSERT INTO stock_movements (product_id, user_id, movement_type, quantity_change, stock_before, stock_after, note, created_at) VALUES (?, ?, "adjustment", ?, ?, ?, "Update stok via edit produk", NOW())',
+        [pid, user['id'], stock - oldStock, oldStock, stock],
+      );
+    }
+    await _writeLog(user['id'], user['role'], 'UPDATE_PRODUCT', 'product', pid,
+        'Memperbarui produk "$name" (Harga: $price, Stok: $stock)');
+
+    return _json({'message': 'Produk diperbarui'});
+  });
+
+  router.delete('/api/products/<id>', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final pid = int.tryParse(id) ?? 0;
+    await db.query('UPDATE products SET is_active = 0 WHERE id = ?', [pid]);
+    await _writeLog(user['id'], user['role'], 'DELETE_PRODUCT', 'product', pid,
+        'Menonaktifkan/menghapus produk #$pid');
+    return _json({'message': 'Produk dihapus'});
+  });
+
+  router.post('/api/products/<id>/stock', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final pid = int.tryParse(id) ?? 0;
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final delta = _i(body['delta']);
+    final note = _s(body['note']).trim();
+
+    final rows = await db.query('SELECT name, stock FROM products WHERE id = ?', [pid]);
+    if (rows.isEmpty) return _json({'message': 'Produk tidak ditemukan'}, status: 404);
+    final before = _i(rows.first['stock']);
+    final after = (before + delta) < 0 ? 0 : (before + delta);
+
+    await db.query('UPDATE products SET stock = ? WHERE id = ?', [after, pid]);
+    await db.query(
+      'INSERT INTO stock_movements (product_id, user_id, movement_type, quantity_change, stock_before, stock_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
+      [
+        pid,
+        user['id'],
+        delta >= 0 ? 'restock' : 'adjustment',
+        after - before,
+        before,
+        after,
+        note.isEmpty ? 'Penyesuaian stok manual' : note,
+      ],
+    );
+    await _writeLog(user['id'], user['role'], 'ADJUST_STOCK', 'stock', pid,
+        'Stok "${_s(rows.first['name'])}" berubah $before -> $after');
+    return _json({'message': 'Stok diperbarui', 'stock': after});
+  });
+
+  router.get('/api/stock-movements', (Request req) async {
+    final rows = await db.query('''
+      SELECT sm.*, p.name AS product_name, u.name AS user_name
+      FROM stock_movements sm
+      JOIN products p ON p.id = sm.product_id
+      JOIN users u ON u.id = sm.user_id
+      ORDER BY sm.id DESC LIMIT 100
+    ''');
+    return _json({
+      'data': rows
+          .map((r) => {
+                'id': _i(r['id']),
+                'product_id': _i(r['product_id']),
+                'product_name': _s(r['product_name']),
+                'user_name': _s(r['user_name']),
+                'movement_type': _s(r['movement_type']),
+                'quantity_change': _i(r['quantity_change']),
+                'stock_before': _i(r['stock_before']),
+                'stock_after': _i(r['stock_after']),
+                'note': _s(r['note']),
+                'created_at': _s(r['created_at']),
+              })
+          .toList()
+    });
+  });
+
+  // ================= OPERATIONAL SESSIONS =================
+  router.get('/api/sessions/active', (Request req) async {
+    final rows = await db.query('''
+      SELECT s.*, u1.name AS opened_by_name, u2.name AS closed_by_name
+      FROM operational_sessions s
+      JOIN users u1 ON u1.id = s.opened_by
+      LEFT JOIN users u2 ON u2.id = s.closed_by
+      WHERE s.session_date = CURDATE()
+      LIMIT 1
+    ''');
+    if (rows.isEmpty) return _json({'data': null});
+    final r = rows.first;
+    return _json({
+      'data': {
+        'id': _i(r['id']),
+        'session_date': _s(r['session_date']),
+        'opened_by_name': _s(r['opened_by_name']),
+        'opened_at': _s(r['opened_at']),
+        'opening_cash': _d(r['opening_cash']),
+        'closed_by_name': r['closed_by_name'] == null ? null : _s(r['closed_by_name']),
+        'closed_at': r['closed_at'] == null ? null : _s(r['closed_at']),
+        'expected_cash': _d(r['expected_cash']),
+        'actual_cash': r['actual_cash'] == null ? null : _d(r['actual_cash']),
+        'cash_difference': r['cash_difference'] == null ? null : _d(r['cash_difference']),
+        'status': _s(r['status']),
+        'reopen_reason': r['reopen_reason'] == null ? null : _s(r['reopen_reason']),
+      }
+    });
+  });
+
+  router.get('/api/sessions', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Hanya Owner yang dapat memantau riwayat sesi.'}, status: 403);
+    }
+    final rows = await db.query('''
+      SELECT s.*, u1.name AS opened_by_name, u2.name AS closed_by_name
+      FROM operational_sessions s
+      JOIN users u1 ON u1.id = s.opened_by
+      LEFT JOIN users u2 ON u2.id = s.closed_by
+      ORDER BY s.session_date DESC
+    ''');
+    return _json({
+      'data': rows
+          .map((r) => {
+                'id': _i(r['id']),
+                'session_date': _s(r['session_date']),
+                'opened_by_name': _s(r['opened_by_name']),
+                'opened_at': _s(r['opened_at']),
+                'opening_cash': _d(r['opening_cash']),
+                'closed_by_name': r['closed_by_name'] == null ? null : _s(r['closed_by_name']),
+                'closed_at': r['closed_at'] == null ? null : _s(r['closed_at']),
+                'expected_cash': _d(r['expected_cash']),
+                'actual_cash': r['actual_cash'] == null ? null : _d(r['actual_cash']),
+                'cash_difference': r['cash_difference'] == null ? null : _d(r['cash_difference']),
+                'status': _s(r['status']),
+                'reopen_reason': r['reopen_reason'] == null ? null : _s(r['reopen_reason']),
+              })
+          .toList()
+    });
+  });
+
+  router.post('/api/sessions/open', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final openingCash = _d(body['opening_cash']);
+
+    final existing =
+        await db.query('SELECT id, status FROM operational_sessions WHERE session_date = CURDATE()');
+    if (existing.isNotEmpty) {
+      return _json({'message': 'Sesi operasional hari ini sudah pernah dibuat.'}, status: 409);
+    }
+
+    final res = await db.query(
+      'INSERT INTO operational_sessions (session_date, opened_by, opened_at, opening_cash, expected_cash, status) VALUES (CURDATE(), ?, NOW(), ?, ?, "open")',
+      [user['id'], openingCash, openingCash],
+    );
+    await _writeLog(user['id'], user['role'], 'OPEN_SESSION', 'session', res.insertId,
+        'Membuka sesi operasional dengan saldo awal Rp ${openingCash.toStringAsFixed(0)}');
+
+    return _json({
+      'data': {
+        'id': res.insertId,
+        'session_date': DateTime.now().toIso8601String(),
+        'opened_by_name': user['name'],
+        'opened_at': DateTime.now().toIso8601String(),
+        'opening_cash': openingCash,
+        'expected_cash': openingCash,
+        'status': 'open',
+      }
+    });
+  });
+
+  router.post('/api/sessions/<id>/close', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final sid = int.tryParse(id) ?? 0;
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final actualCash = _d(body['actual_cash']);
+
+    final rows = await db.query('SELECT opening_cash FROM operational_sessions WHERE id = ?', [sid]);
+    if (rows.isEmpty) return _json({'message': 'Sesi tidak ditemukan'}, status: 404);
+    final opening = _d(rows.first['opening_cash']);
+
+    final inRows = await db.query(
+      'SELECT COALESCE(SUM(total_amount),0) AS total FROM transactions WHERE session_id = ? AND status = "completed" AND payment_method = "tunai"',
+      [sid],
+    );
+    final outRows = await db.query(
+      'SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE session_id = ? AND payment_method = "tunai"',
+      [sid],
+    );
+    final expected = opening + _d(inRows.first['total']) - _d(outRows.first['total']);
+    final diff = actualCash - expected;
+
+    await db.query(
+      'UPDATE operational_sessions SET closed_by = ?, closed_at = NOW(), expected_cash = ?, actual_cash = ?, cash_difference = ?, status = "closed" WHERE id = ?',
+      [user['id'], expected, actualCash, diff, sid],
+    );
+    await _writeLog(user['id'], user['role'], 'CLOSE_SESSION', 'session', sid,
+        'Menutup sesi #$sid (Seharusnya: $expected, Aktual: $actualCash, Selisih: $diff)');
+
+    return _json({
+      'data': {
+        'id': sid,
+        'session_date': DateTime.now().toIso8601String(),
+        'opened_by_name': user['name'],
+        'opened_at': DateTime.now().toIso8601String(),
+        'opening_cash': opening,
+        'closed_by_name': user['name'],
+        'closed_at': DateTime.now().toIso8601String(),
+        'expected_cash': expected,
+        'actual_cash': actualCash,
+        'cash_difference': diff,
+        'status': 'closed',
+      }
+    });
+  });
+
+  router.post('/api/sessions/<id>/reopen', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Hanya Owner yang berhak membuka kembali sesi.'}, status: 403);
+    }
+    final sid = int.tryParse(id) ?? 0;
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final reason = _s(body['reason']).trim();
+    if (reason.isEmpty) {
+      return _json({'message': 'Alasan pembukaan kembali sesi wajib diisi.'}, status: 400);
+    }
+    await db.query(
+      'UPDATE operational_sessions SET status = "reopened", reopen_reason = ?, closed_at = NULL WHERE id = ?',
+      [reason, sid],
+    );
+    await _writeLog(user['id'], user['role'], 'REOPEN_SESSION', 'session', sid,
+        'Owner membuka kembali sesi #$sid. Alasan: $reason');
+    return _json({'message': 'Sesi berhasil dibuka kembali'});
+  });
+
+  // ================= TRANSACTIONS =================
+  router.get('/api/transactions', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final isOwner = user['role'] == 'owner';
+    final rows = isOwner
+        ? await db.query('''
+            SELECT t.*, u.name AS cashier_name
+            FROM transactions t JOIN users u ON u.id = t.cashier_id
+            ORDER BY t.id DESC
+          ''')
+        : await db.query('''
+            SELECT t.*, u.name AS cashier_name
+            FROM transactions t JOIN users u ON u.id = t.cashier_id
+            WHERE t.cashier_id = ?
+            ORDER BY t.id DESC
+          ''', [user['id']]);
+
+    final List<JsonMap> result = [];
+    for (final r in rows) {
+      final tid = _i(r['id']);
+      final itemRows = await db.query(
+          'SELECT * FROM transaction_details WHERE transaction_id = ?', [tid]);
+      result.add({
+        'id': tid,
+        'invoice_number': _s(r['invoice_number']),
+        'session_id': _i(r['session_id']),
+        'cashier_id': _i(r['cashier_id']),
+        'cashier_name': _s(r['cashier_name']),
+        'subtotal': _d(r['subtotal']),
+        'total_amount': _d(r['total_amount']),
+        'payment_method': _s(r['payment_method']),
+        'cash_received': _d(r['cash_received']),
+        'change_amount': _d(r['change_amount']),
+        'status': _s(r['status']),
+        'created_at': _s(r['created_at']),
+        'items': itemRows
+            .map((ir) => {
+                  'product_id': _i(ir['product_id']),
+                  'product_name_snapshot': _s(ir['product_name_snapshot']),
+                  'unit_price': _d(ir['unit_price']),
+                  'quantity': _i(ir['quantity']),
+                  'subtotal': _d(ir['subtotal']),
+                })
+            .toList(),
+      });
+    }
+    return _json({'data': result});
+  });
+
+  router.post('/api/transactions', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final invoice = _s(body['invoice_number']).trim();
+    final sessionId = _i(body['session_id']);
+    final method = _s(body['payment_method']); // tunai | qris_transfer
+    final cashReceived = _d(body['cash_received']);
+    final items = (body['items'] as List<dynamic>? ?? []);
+
+    if (items.isEmpty) {
+      return _json({'message': 'Keranjang kosong.'}, status: 400);
+    }
+
+    // Validasi sesi aktif
+    final sessRows =
+        await db.query('SELECT status FROM operational_sessions WHERE id = ?', [sessionId]);
+    if (sessRows.isEmpty || _s(sessRows.first['status']) == 'closed') {
+      return _json({'message': 'Sesi operasional belum dibuka atau sudah ditutup.'}, status: 400);
+    }
+
+    // Cegah duplikasi invoice
+    final dup =
+        await db.query('SELECT id FROM transactions WHERE invoice_number = ?', [invoice]);
+    if (dup.isNotEmpty) {
+      return _json({'message': 'Transaksi duplikat terdeteksi.'}, status: 409);
+    }
+
+    double subtotal = 0;
+    for (final it in items) {
+      subtotal += _d(it['subtotal']);
+    }
+    final paid = method == 'tunai' ? cashReceived : subtotal;
+    if (method == 'tunai' && paid < subtotal) {
+      return _json({'message': 'Uang tunai kurang dari total pembayaran.'}, status: 400);
+    }
+    final change = paid - subtotal;
+
+    final txRes = await db.query(
+      'INSERT INTO transactions (invoice_number, session_id, cashier_id, subtotal, total_amount, payment_method, cash_received, change_amount, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "completed", NOW())',
+      [invoice, sessionId, user['id'], subtotal, subtotal, method, paid, change],
+    );
+    final tid = txRes.insertId!;
+
+    for (final it in items) {
+      final pid = _i(it['product_id']);
+      final qty = _i(it['quantity']);
+      final unitPrice = _d(it['unit_price']);
+      final itemSub = _d(it['subtotal']);
+      final pName = _s(it['product_name_snapshot']);
+
+      await db.query(
+        'INSERT INTO transaction_details (transaction_id, product_id, product_name_snapshot, unit_price, quantity, subtotal) VALUES (?, ?, ?, ?, ?, ?)',
+        [tid, pid, pName, unitPrice, qty, itemSub],
+      );
+
+      final pRows = await db.query('SELECT stock FROM products WHERE id = ?', [pid]);
+      if (pRows.isNotEmpty) {
+        final before = _i(pRows.first['stock']);
+        final after = (before - qty) < 0 ? 0 : (before - qty);
+        await db.query('UPDATE products SET stock = ? WHERE id = ?', [after, pid]);
+        await db.query(
+          'INSERT INTO stock_movements (product_id, user_id, movement_type, quantity_change, stock_before, stock_after, note, created_at) VALUES (?, ?, "sale", ?, ?, ?, ?, NOW())',
+          [pid, user['id'], -qty, before, after, 'Penjualan $invoice'],
+        );
+      }
+    }
+
+    final accType = method == 'tunai' ? 'tunai' : 'transfer';
+    await db.query(
+      'UPDATE financial_accounts SET current_balance = current_balance + ? WHERE account_type = ?',
+      [subtotal, accType],
+    );
+    final accRows =
+        await db.query('SELECT id FROM financial_accounts WHERE account_type = ?', [accType]);
+    await db.query(
+      'INSERT INTO financial_movements (account_id, movement_type, source_type, reference_id, amount, description, created_by, created_at) VALUES (?, "in", "sale", ?, ?, ?, ?, NOW())',
+      [accRows.first['id'], tid, subtotal, 'Penjualan POS $invoice', user['id']],
+    );
+
+    return _json({
+      'data': {
+        'id': tid,
+        'invoice_number': invoice,
+        'session_id': sessionId,
+        'cashier_id': user['id'],
+        'cashier_name': user['name'],
+        'subtotal': subtotal,
+        'total_amount': subtotal,
+        'payment_method': method,
+        'cash_received': paid,
+        'change_amount': change,
+        'status': 'completed',
+        'created_at': DateTime.now().toIso8601String(),
+        'items': items,
+      }
+    }, status: 201);
+  });
+
+  // ================= EXPENSES =================
+  router.get('/api/expenses', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final isOwner = user['role'] == 'owner';
+    final rows = isOwner
+        ? await db.query('''
+            SELECT e.*, c.name AS category, u.name AS user_name
+            FROM expenses e
+            JOIN expense_categories c ON c.id = e.category_id
+            JOIN users u ON u.id = e.user_id
+            ORDER BY e.id DESC
+          ''')
+        : await db.query('''
+            SELECT e.*, c.name AS category, u.name AS user_name
+            FROM expenses e
+            JOIN expense_categories c ON c.id = e.category_id
+            JOIN users u ON u.id = e.user_id
+            WHERE e.user_id = ?
+            ORDER BY e.id DESC
+          ''', [user['id']]);
+
+    return _json({
+      'data': rows
+          .map((r) => {
+                'id': _i(r['id']),
+                'session_id': _i(r['session_id']),
+                'user_id': _i(r['user_id']),
+                'user_name': _s(r['user_name']),
+                'category': _s(r['category']),
+                'title': _s(r['title']),
+                'amount': _d(r['amount']),
+                'payment_method': _s(r['payment_method']),
+                'receipt_image_url':
+                    r['receipt_image_url'] == null ? null : _s(r['receipt_image_url']),
+                'expense_date': _s(r['expense_date']),
+              })
+          .toList()
+    });
+  });
+
+  router.post('/api/expenses', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final title = _s(body['title']).trim();
+    final catName = _s(body['category']).trim();
+    final amount = _d(body['amount']);
+    final method = _s(body['payment_method']) == 'transfer' ? 'transfer' : 'tunai';
+    final sessionId = _i(body['session_id']);
+    final receiptUrl = body['receipt_image_url']?.toString();
+
+    final catRows =
+        await db.query('SELECT id FROM expense_categories WHERE name = ? LIMIT 1', [catName]);
+    final catId = catRows.isNotEmpty ? _i(catRows.first['id']) : 4;
+
+    final res = await db.query(
+      'INSERT INTO expenses (session_id, category_id, user_id, title, amount, payment_method, receipt_image_url, expense_date) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
+      [sessionId == 0 ? null : sessionId, catId, user['id'], title, amount, method, receiptUrl],
+    );
+    final eid = res.insertId!;
+
+    await db.query(
+      'UPDATE financial_accounts SET current_balance = current_balance - ? WHERE account_type = ?',
+      [amount, method],
+    );
+    final accRows =
+        await db.query('SELECT id FROM financial_accounts WHERE account_type = ?', [method]);
+    await db.query(
+      'INSERT INTO financial_movements (account_id, movement_type, source_type, reference_id, amount, description, created_by, created_at) VALUES (?, "out", "expense", ?, ?, ?, ?, NOW())',
+      [accRows.first['id'], eid, amount, 'Pengeluaran: $title ($catName)', user['id']],
+    );
+    await _writeLog(user['id'], user['role'], 'CREATE_EXPENSE', 'expense', eid,
+        'Mencatat pengeluaran "$title" sebesar Rp ${amount.toStringAsFixed(0)}');
+
+    return _json({'message': 'Pengeluaran tersimpan', 'id': eid}, status: 201);
+  });
+
+  router.delete('/api/expenses/<id>', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+
+    final eid = int.tryParse(id) ?? 0;
+    final rows = await db.query('SELECT user_id, amount, payment_method, title FROM expenses WHERE id = ?', [eid]);
+    if (rows.isEmpty) return _json({'message': 'Data tidak ditemukan'}, status: 404);
+
+    if (user['role'] == 'kasir' && _i(rows.first['user_id']) != user['id']) {
+      return _json({'message': 'Kasir hanya dapat menghapus catatan pengeluarannya sendiri.'}, status: 403);
+    }
+
+    final amount = _d(rows.first['amount']);
+    final method = _s(rows.first['payment_method']);
+    await db.query(
+      'UPDATE financial_accounts SET current_balance = current_balance + ? WHERE account_type = ?',
+      [amount, method],
+    );
+    await db.query('DELETE FROM expenses WHERE id = ?', [eid]);
+    await _writeLog(user['id'], user['role'], 'DELETE_EXPENSE', 'expense', eid,
+        'Menghapus pengeluaran "${_s(rows.first['title'])}"');
+    return _json({'message': 'Pengeluaran dihapus'});
+  });
+
+  // ================= FINANCE & LOGS (OWNER ONLY) =================
+  router.get('/api/finance', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Akses keuangan lengkap hanya untuk Owner.'}, status: 403);
+    }
+    final accRows = await db.query('SELECT account_type, current_balance FROM financial_accounts');
+    double tunai = 0;
+    double transfer = 0;
+    for (final a in accRows) {
+      if (_s(a['account_type']) == 'tunai') tunai = _d(a['current_balance']);
+      if (_s(a['account_type']) == 'transfer') transfer = _d(a['current_balance']);
+    }
+    final movRows = await db.query('''
+      SELECT fm.*, fa.account_type, u.name AS created_by_name
+      FROM financial_movements fm
+      JOIN financial_accounts fa ON fa.id = fm.account_id
+      JOIN users u ON u.id = fm.created_by
+      ORDER BY fm.id DESC LIMIT 100
+    ''');
+    return _json({
+      'tunai_balance': tunai,
+      'transfer_balance': transfer,
+      'movements': movRows
+          .map((m) => {
+                'id': _i(m['id']),
+                'account_type': _s(m['account_type']),
+                'movement_type': _s(m['movement_type']),
+                'source_type': _s(m['source_type']),
+                'amount': _d(m['amount']),
+                'description': _s(m['description']),
+                'created_by_name': _s(m['created_by_name']),
+                'created_at': _s(m['created_at']),
+              })
+          .toList()
+    });
+  });
+
+  router.post('/api/finance/transfer', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Hanya Owner yang berhak melakukan perpindahan saldo.'}, status: 403);
+    }
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final tunaiToTransfer = body['tunai_to_transfer'] == true;
+    final amount = _d(body['amount']);
+    final note = _s(body['note']).trim();
+
+    final fromType = tunaiToTransfer ? 'tunai' : 'transfer';
+    final toType = tunaiToTransfer ? 'transfer' : 'tunai';
+
+    await db.query(
+      'UPDATE financial_accounts SET current_balance = current_balance - ? WHERE account_type = ?',
+      [amount, fromType],
+    );
+    await db.query(
+      'UPDATE financial_accounts SET current_balance = current_balance + ? WHERE account_type = ?',
+      [amount, toType],
+    );
+    final fromAcc =
+        await db.query('SELECT id FROM financial_accounts WHERE account_type = ?', [fromType]);
+    await db.query(
+      'INSERT INTO financial_movements (account_id, movement_type, source_type, amount, description, created_by, created_at) VALUES (?, "transfer_out", "internal_transfer", ?, ?, ?, NOW())',
+      [
+        fromAcc.first['id'],
+        amount,
+        note.isEmpty ? 'Perpindahan $fromType -> $toType' : note,
+        user['id']
+      ],
+    );
+    await _writeLog(user['id'], user['role'], 'INTERNAL_TRANSFER', 'finance', null,
+        'Perpindahan saldo $fromType -> $toType sebesar Rp ${amount.toStringAsFixed(0)}');
+    return _json({'message': 'Perpindahan saldo berhasil'});
+  });
+
+  router.get('/api/activity-logs', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Hanya Owner yang dapat melihat Log Aktivitas.'}, status: 403);
+    }
+    final rows = await db.query('''
+      SELECT al.*, u.name AS user_name
+      FROM activity_logs al
+      JOIN users u ON u.id = al.user_id
+      ORDER BY al.id DESC LIMIT 150
+    ''');
+    return _json({
+      'data': rows
+          .map((r) => {
+                'id': _i(r['id']),
+                'user_name': _s(r['user_name']),
+                'role': _s(r['role']),
+                'action_type': _s(r['action_type']),
+                'entity_type': _s(r['entity_type']),
+                'description': _s(r['description']),
+                'created_at': _s(r['created_at']),
+              })
+          .toList()
+    });
+  });
+
+  final handler = const Pipeline()
+      .addMiddleware(corsHeaders())
+      .addMiddleware(logRequests())
+      .addHandler(router.call);
+
+  final server = await io.serve(handler, InternetAddress.anyIPv4, 8080);
+  print('Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
+}
