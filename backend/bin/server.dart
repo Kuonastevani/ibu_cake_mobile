@@ -22,7 +22,7 @@ String _s(dynamic v) {
 }
 
 String _fmtLocalIso(DateTime d) {
-  final l = d.toLocal();
+  final l = d;
   final y = l.year.toString().padLeft(4, '0');
   final m = l.month.toString().padLeft(2, '0');
   final day = l.day.toString().padLeft(2, '0');
@@ -45,7 +45,7 @@ String _dateOnly(dynamic v) {
       '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   if (v == null) return fallback;
   if (v is DateTime) {
-    final d = v.toLocal();
+    final d = v;
     return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
   final raw = v.toString().trim();
@@ -54,7 +54,7 @@ String _dateOnly(dynamic v) {
   }
   final parsed = DateTime.tryParse(raw);
   if (parsed != null) {
-    final d = parsed.toLocal();
+    final d = parsed;
     return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
   return fallback;
@@ -226,21 +226,7 @@ Future<void> main() async {
     ''');
   } catch (_) {}
 
-  // Sinkronkan tanggal transaksi & pengeluaran lama agar mengikuti session_date sesinya
-  try {
-    await db.query('''
-      UPDATE transactions t
-      JOIN operational_sessions s ON s.id = t.session_id
-      SET t.created_at = CONCAT(DATE(s.session_date), ' ', TIME(t.created_at))
-      WHERE DATE(t.created_at) != DATE(s.session_date)
-    ''');
-    await db.query('''
-      UPDATE expenses e
-      JOIN operational_sessions s ON s.id = e.session_id
-      SET e.expense_date = CONCAT(DATE(s.session_date), ' ', TIME(e.expense_date))
-      WHERE e.session_id IS NOT NULL AND DATE(e.expense_date) != DATE(s.session_date)
-    ''');
-  } catch (_) {}
+
 
   // Pastikan kolom image_url ada langsung di tabel products & perbaiki product_images
   try {
@@ -313,9 +299,13 @@ Future<void> main() async {
     final pin = _s(body['pin']).trim();
     final expectedRole = _s(body['role']).trim();
 
+    final rawInput = _s(body['staff_code']).trim();
+    final normalizedCode = staffCode == 'KASIR'
+        ? 'KASIR-01'
+        : (staffCode == 'OWNER' ? 'OWNER-01' : staffCode);
     final rows = await db.query(
-      'SELECT id, staff_code, name, pin_hash, role, is_active FROM users WHERE staff_code = ? AND is_active = 1 LIMIT 1',
-      [staffCode],
+      'SELECT id, staff_code, name, pin_hash, role, is_active FROM users WHERE (UPPER(staff_code) = ? OR LOWER(name) = LOWER(?)) AND is_active = 1 LIMIT 1',
+      [normalizedCode, rawInput],
     );
     if (rows.isEmpty) {
       return _json({'message': 'ID Staff tidak ditemukan.'}, status: 401);
@@ -709,21 +699,7 @@ Future<void> main() async {
     ''');
   } catch (_) {}
 
-  // Sinkronkan tanggal transaksi & pengeluaran lama agar mengikuti session_date sesinya
-  try {
-    await db.query('''
-      UPDATE transactions t
-      JOIN operational_sessions s ON s.id = t.session_id
-      SET t.created_at = CONCAT(DATE(s.session_date), ' ', TIME(t.created_at))
-      WHERE DATE(t.created_at) != DATE(s.session_date)
-    ''');
-    await db.query('''
-      UPDATE expenses e
-      JOIN operational_sessions s ON s.id = e.session_id
-      SET e.expense_date = CONCAT(DATE(s.session_date), ' ', TIME(e.expense_date))
-      WHERE e.session_id IS NOT NULL AND DATE(e.expense_date) != DATE(s.session_date)
-    ''');
-  } catch (_) {}
+
         res = await db.query(
           'INSERT INTO operational_sessions (session_date, opened_by, opened_at, opening_cash, expected_cash, status) VALUES (?, ?, NOW(), ?, ?, "open")',
           [sessionDateStr, user['id'], openingCash, openingCash],
@@ -816,13 +792,57 @@ Future<void> main() async {
       return _json({'message': 'Alasan pembukaan kembali sesi wajib diisi.'},
           status: 400);
     }
+
+    final otherOpen = await db.query(
+      'SELECT id FROM operational_sessions WHERE status IN ("open", "reopened") AND id != ?',
+      [sid],
+    );
+    if (otherOpen.isNotEmpty) {
+      return _json({
+        'message':
+            'Masih ada sesi lain yang sedang aktif. Tutup sesi aktif terlebih dahulu sebelum membuka kembali sesi ini.'
+      }, status: 409);
+    }
+
     await db.query(
-      'UPDATE operational_sessions SET status = "reopened", reopen_reason = ?, closed_at = NULL WHERE id = ?',
+      'UPDATE operational_sessions SET status = "reopened", reopen_reason = ?, closed_at = NULL, closed_by = NULL, actual_cash = NULL, cash_difference = NULL WHERE id = ?',
       [reason, sid],
     );
+
+    final updatedRows = await db.query('''
+      SELECT s.*, u1.name AS opened_by_name, u2.name AS closed_by_name
+      FROM operational_sessions s
+      JOIN users u1 ON u1.id = s.opened_by
+      LEFT JOIN users u2 ON u2.id = s.closed_by
+      WHERE s.id = ?
+      LIMIT 1
+    ''', [sid]);
+
+    if (updatedRows.isEmpty) {
+      return _json({'message': 'Sesi tidak ditemukan.'}, status: 404);
+    }
+
+    final r = updatedRows.first;
     await _writeLog(user['id'], user['role'], 'REOPEN_SESSION', 'session', sid,
         'Owner membuka kembali sesi #$sid. Alasan: $reason');
-    return _json({'message': 'Sesi berhasil dibuka kembali'});
+
+    return _json({
+      'message': 'Sesi berhasil dibuka kembali',
+      'data': {
+        'id': _i(r['id']),
+        'session_date': _dt(r['session_date']),
+        'opened_by_name': _s(r['opened_by_name']),
+        'opened_at': _dt(r['opened_at']),
+        'opening_cash': _d(r['opening_cash']),
+        'closed_by_name': null,
+        'closed_at': null,
+        'expected_cash': _d(r['expected_cash']),
+        'actual_cash': null,
+        'cash_difference': null,
+        'status': _s(r['status']),
+        'reopen_reason': _s(r['reopen_reason']),
+      }
+    });
   });
 
   // ================= TRANSACTIONS =================
@@ -1207,5 +1227,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
+
 
 

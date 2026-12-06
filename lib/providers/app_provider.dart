@@ -125,7 +125,7 @@ class AppProvider extends ChangeNotifier {
 
   // ================= AUTH =================
   Future<bool> login({
-    required UserRole expectedRole,
+    UserRole? expectedRole,
     required String staffCode,
     required String pin,
   }) async {
@@ -133,19 +133,20 @@ class AppProvider extends ChangeNotifier {
     _errorMessage = null;
     notifyListeners();
 
-    final code = staffCode.trim().toUpperCase();
-    if (code.isEmpty || pin.trim().length < 4) {
+    final rawUser = staffCode.trim();
+    final code = rawUser.toUpperCase();
+    if (rawUser.isEmpty || pin.trim().length < 4) {
       _isLoading = false;
-      _errorMessage = 'Masukkan ID Staff dan PIN keamanan minimal 4 digit.';
+      _errorMessage = 'Masukkan Username / ID Staff dan Password minimal 4 karakter.';
       notifyListeners();
       return false;
     }
 
     try {
       final res = await _api.post('/auth/login', {
-        'staff_code': code,
+        'staff_code': rawUser,
         'pin': pin.trim(),
-        'role': expectedRole.name,
+        if (expectedRole != null) 'role': expectedRole.name,
       });
       _backendOnline = true;
       _api.setToken(res['token']?.toString());
@@ -154,11 +155,20 @@ class AppProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
       return true;
-    } catch (_) {
-      // Fallback sinkronisasi lokal ketika server backend belum dinyalakan
+    } catch (e) {
+      final errStr = e.toString();
+      if (errStr.contains('401') ||
+          errStr.contains('403') ||
+          errStr.contains('salah') ||
+          errStr.contains('ditemukan')) {
+        _backendOnline = true;
+        _isLoading = false;
+        _errorMessage = errStr.replaceFirst('Exception: ', '');
+        notifyListeners();
+        return false;
+      }
       _backendOnline = false;
-      if (expectedRole == UserRole.kasir &&
-          code == 'KASIR-01' &&
+      if ((code == 'KASIR-01' || rawUser.toLowerCase() == 'kasir') &&
           pin.trim() == '123456') {
         _currentUser = const UserModel(
           id: 2,
@@ -166,19 +176,17 @@ class AppProvider extends ChangeNotifier {
           name: 'Kasir Counter',
           role: UserRole.kasir,
         );
-      } else if (expectedRole == UserRole.owner &&
-          code == 'OWNER-01' &&
+      } else if ((code == 'OWNER-01' || rawUser.toLowerCase() == 'owner') &&
           pin.trim() == '123456') {
         _currentUser = const UserModel(
           id: 1,
           staffCode: 'OWNER-01',
-          name: 'Ibu Rina',
+          name: 'Ibu Rina (Owner)',
           role: UserRole.owner,
         );
       } else {
         _isLoading = false;
-        _errorMessage =
-            'ID Staff atau PIN tidak sesuai untuk peran ${expectedRole == UserRole.kasir ? "Kasir" : "Owner"}.';
+        _errorMessage = 'Username atau password salah. Pastikan backend aktif.';
         notifyListeners();
         return false;
       }
@@ -339,7 +347,11 @@ class AppProvider extends ChangeNotifier {
         final res = await _api.post('/sessions/$sessionId/reopen', {
           'reason': reason.trim(),
         });
-        _activeSession = OperationalSessionModel.fromJson(res['data']);
+        if (res['data'] != null) {
+          _activeSession = OperationalSessionModel.fromJson(
+              res['data'] as Map<String, dynamic>);
+        }
+        await syncAllFromBackend();
         notifyListeners();
         return null;
       } catch (e) {
@@ -927,6 +939,9 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> syncAll() => syncAllFromBackend();}
+
+
+
 
 
 
