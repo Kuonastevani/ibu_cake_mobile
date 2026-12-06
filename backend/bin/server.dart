@@ -1,7 +1,9 @@
-﻿import 'dart:convert';
+﻿import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
-import 'package:mysql1/mysql1.dart';
+import 'package:mysql_client/mysql_client.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as io;
 import 'package:shelf_cors_headers/shelf_cors_headers.dart';
@@ -9,37 +11,79 @@ import 'package:shelf_router/shelf_router.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
-class _DbWrapper {
-  MySqlConnection? _conn;
+class _DbRow {
+  final ResultSetRow _row;
+  _DbRow(this._row);
 
-  Future<MySqlConnection> _getConn() async {
-    if (_conn != null) return _conn!;
+  dynamic operator [](Object key) {
+    if (key is int) return _row.typedColAt(key);
+    if (key is String) return _row.typedColByName(key);
+    return null;
+  }
+}
+
+class Results extends IterableBase<_DbRow> {
+  final List<_DbRow> _rows;
+  final int? insertId;
+  final int affectedRows;
+
+  Results(IResultSet rs)
+      : _rows = rs.rows.map((r) => _DbRow(r)).toList(),
+        insertId = rs.lastInsertID.toInt(),
+        affectedRows = rs.affectedRows.toInt();
+
+  @override
+  Iterator<_DbRow> get iterator => _rows.iterator;
+}
+
+class _DbWrapper {
+  MySQLConnection? _conn;
+
+  Future<MySQLConnection> _getConn() async {
+    if (_conn != null && _conn!.connected) return _conn!;
     final dbHost = Platform.environment['DB_HOST'] ?? '127.0.0.1';
     final dbPort =
         int.tryParse(Platform.environment['DB_PORT'] ?? '3306') ?? 3306;
     final dbUser = Platform.environment['DB_USER'] ?? 'root';
-    final dbPass = Platform.environment['DB_PASS'];
+    final dbPass = Platform.environment['DB_PASS'] ?? '';
     final dbName = Platform.environment['DB_NAME'] ?? 'rumah_ibu_cake';
+    final useSSL = (Platform.environment['DB_SSL'] ??
+            (dbHost != '127.0.0.1' && dbHost != 'localhost'
+                ? 'true'
+                : 'false')) ==
+        'true';
 
-    _conn = await MySqlConnection.connect(ConnectionSettings(
+    final conn = await MySQLConnection.createConnection(
       host: dbHost,
       port: dbPort,
-      user: dbUser,
-      password: (dbPass == null || dbPass.isEmpty) ? null : dbPass,
-      db: dbName,
-      useSSL: (Platform.environment['DB_SSL'] ??
-              (dbHost != '127.0.0.1' && dbHost != 'localhost'
-                  ? 'true'
-                  : 'false')) ==
-          'true',
-    ));
-    return _conn!;
+      userName: dbUser,
+      password: dbPass,
+      databaseName: dbName,
+      secure: useSSL,
+    );
+    await conn.connect();
+    _conn = conn;
+    return conn;
+  }
+
+  Future<IResultSet> _runSql(
+      MySQLConnection conn, String sql, List<Object?>? values) async {
+    if (values == null || values.isEmpty) {
+      return await conn.execute(sql);
+    }
+    final stmt = await conn.prepare(sql);
+    try {
+      return await stmt.execute(values);
+    } finally {
+      await stmt.deallocate();
+    }
   }
 
   Future<Results> query(String sql, [List<Object?>? values]) async {
     try {
       final conn = await _getConn();
-      return await conn.query(sql, values);
+      final rs = await _runSql(conn, sql, values);
+      return Results(rs);
     } catch (e) {
       stdout.writeln('DB reconnect triggered: $e');
       try {
@@ -47,7 +91,8 @@ class _DbWrapper {
       } catch (_) {}
       _conn = null;
       final conn = await _getConn();
-      return await conn.query(sql, values);
+      final rs = await _runSql(conn, sql, values);
+      return Results(rs);
     }
   }
 }
@@ -60,7 +105,7 @@ const String _cloudinaryApiSecret = 'ISI_API_SECRET_KAMU';
 
 String _s(dynamic v) {
   if (v == null) return '';
-  if (v is Blob) return utf8.decode(v.toBytes(), allowMalformed: true);
+  if (v is Uint8List) return utf8.decode(v, allowMalformed: true);
   return v.toString();
 }
 
@@ -906,7 +951,7 @@ Future<void> main() async {
         'INSERT INTO operational_sessions (session_date, opened_by, opened_at, opening_cash, expected_cash, status) VALUES (?, ?, NOW(), ?, ?, "open")',
         [sessionDateStr, user['id'], openingCash, openingCash],
       );
-    } on MySqlException catch (e) {
+    } on MySQLException catch (e) {
       if (e.errorNumber == 1062) {
         await _dropSessionDateUniqueIndex();
 
@@ -1467,6 +1512,8 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
+
 
 
 

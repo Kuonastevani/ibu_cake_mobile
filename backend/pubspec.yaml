@@ -1,4 +1,4 @@
-﻿name: ibu_cake_backend
+name: ibu_cake_backend
 description: REST API Backend Rumah Ibu Cake (Dart Shelf + MySQL)
 version: 1.0.0
 
@@ -9,5 +9,5 @@ dependencies:
   shelf: ^1.4.2
   shelf_router: ^1.1.4
   shelf_cors_headers: ^0.1.5
-  mysql1: ^0.20.0
   crypto: ^3.0.3
+  mysql_client: ^0.0.27
