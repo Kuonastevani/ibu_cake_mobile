@@ -1,14 +1,22 @@
-﻿import '../../widgets/local_image_view.dart';
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/finance_and_log_model.dart';
+import '../../models/transaction_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/common_cards.dart';
+import '../../widgets/local_image_view.dart';
 
 class OwnerExpenseDetailScreen extends StatefulWidget {
-  const OwnerExpenseDetailScreen({super.key});
+  final String? periodLabel;
+  final List<ExpenseModel>? filteredExpenses;
+
+  const OwnerExpenseDetailScreen({
+    super.key,
+    this.periodLabel,
+    this.filteredExpenses,
+  });
 
   @override
   State<OwnerExpenseDetailScreen> createState() =>
@@ -16,14 +24,7 @@ class OwnerExpenseDetailScreen extends StatefulWidget {
 }
 
 class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
-  String _selectedFilter = 'Semua';
-  final List<String> _filters = const [
-    'Semua',
-    'Bahan Baku',
-    'Kemasan',
-    'Operasional',
-    'Lainnya',
-  ];
+  String _searchQuery = '';
 
   void _showReceiptDialog(ExpenseModel e) {
     showDialog(
@@ -34,34 +35,45 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Kategori: ${e.category}'),
+            Text(
+              'Tanggal: ${AppFormatters.dateFull(e.expenseDate)} • ${AppFormatters.timeWib(e.expenseDate)} WIB',
+            ),
+            const SizedBox(height: 4),
             Text('Nominal: ${AppFormatters.rupiah(e.amount)}'),
+            Text('Metode: ${e.paymentMethod.label}'),
             Text('Dicatat oleh: ${e.userName}'),
             const SizedBox(height: 12),
-            if (e.receiptImageUrl != null &&
-                e.receiptImageUrl!.isNotEmpty)
+            if (e.receiptImageUrl != null && e.receiptImageUrl!.isNotEmpty)
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: LocalImageView(path: e.receiptImageUrl!,
-                    height: 240, width: double.infinity, fit: BoxFit.cover),
+                child: LocalImageView(
+                  path: e.receiptImageUrl!,
+                  height: 240,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                ),
               )
             else
               Container(
-                height: 120,
+                height: 110,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: AppColors.surfaceSoft,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
-                child: const Text('Foto nota fisik tidak dilampirkan',
-                    style: TextStyle(color: AppColors.textSecondary)),
+                child: const Text(
+                  'Foto nota fisik tidak dilampirkan',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
               ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
         ],
       ),
     );
@@ -69,15 +81,22 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final expenses = context.watch<AppProvider>().allExpenses;
-    final filtered = _selectedFilter == 'Semua'
-        ? expenses
-        : expenses.where((e) => e.category == _selectedFilter).toList();
+    final providerExpenses = context.watch<AppProvider>().allExpenses;
+    final baseList = widget.filteredExpenses ?? providerExpenses;
+    final filtered = _searchQuery.trim().isEmpty
+        ? baseList
+        : baseList
+            .where((e) =>
+                e.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                e.userName.toLowerCase().contains(_searchQuery.toLowerCase()))
+            .toList();
+
     final total = filtered.fold(0.0, (s, e) => s + e.amount);
+    final headerPeriod = widget.periodLabel ?? 'Semua Periode';
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Owner Rincian Pengeluaran')),
+      appBar: AppBar(title: const Text('Rincian Pengeluaran Toko')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -88,55 +107,47 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'PERIODE BERJALAN • ${AppFormatters.monthYear(DateTime.now()).toUpperCase()}',
+                    'PERIODE • ${headerPeriod.toUpperCase()}',
                     style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Selaras dengan catatan pengeluaran kasir (${filtered.length} transaksi keluar)',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Daftar nota pembelanjaan toko Rumah Ibu Cake',
-                    style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Akumulasi Beban',
-                    style:
-                        TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    'Total Beban & Pengeluaran',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     AppFormatters.rupiah(total),
                     style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary),
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 14),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _filters.map((f) {
-                  final active = _selectedFilter == f;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(f),
-                      selected: active,
-                      selectedColor: AppColors.primary,
-                      backgroundColor: AppColors.surface,
-                      labelStyle: TextStyle(
-                        color: active ? Colors.white : AppColors.textPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      onSelected: (_) => setState(() => _selectedFilter = f),
-                    ),
-                  );
-                }).toList(),
+            TextField(
+              onChanged: (v) => setState(() => _searchQuery = v),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search_rounded),
+                hintText: 'Cari nama pengeluaran atau kasir...',
               ),
             ),
             const SizedBox(height: 14),
@@ -144,75 +155,115 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
               const EmptyStateView(
                 icon: Icons.receipt_long_outlined,
                 title: 'Belum ada rincian pengeluaran',
-                subtitle: 'Catatan pengeluaran kasir maupun owner akan tampil di sini.',
+                subtitle:
+                    'Catatan pengeluaran yang diinput kasir pada periode ini akan tampil di sini.',
               )
             else
-              ...filtered.map((e) => Card(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${e.category} • ${AppFormatters.timeWib(e.expenseDate)}',
-                            style: const TextStyle(
-                                fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            e.title,
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Dicatat oleh ${e.userName}',
-                            style: const TextStyle(
-                                fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppFormatters.rupiah(e.amount),
-                            style: const TextStyle(
-                                fontSize: 22, fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: const [
-                              Icon(Icons.check_rounded,
-                                  size: 15, color: AppColors.success),
-                              SizedBox(width: 4),
-                              Text(
-                                'Nota Terverifikasi',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.success),
+              ...filtered.map(
+                (e) => Card(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${AppFormatters.dateShort(e.expenseDate)} • ${AppFormatters.timeWib(e.expenseDate)} WIB',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
                               ),
-                            ],
+                            ),
+                            StatusPillBadge(
+                              text: e.paymentMethod.label,
+                              backgroundColor: AppColors.surfaceSoft,
+                              textColor: AppColors.textPrimary,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          e.title,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
                           ),
-                          if (e.receiptImageUrl != null &&
-                              e.receiptImageUrl!.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: LocalImageView(path: e.receiptImageUrl!,
-                                height: 150,
-                                width: double.infinity,
-                                fit: BoxFit.cover,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Dicatat oleh ${e.userName}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          AppFormatters.rupiah(e.amount),
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Icon(
+                              (e.receiptImageUrl != null &&
+                                      e.receiptImageUrl!.isNotEmpty)
+                                  ? Icons.check_circle_rounded
+                                  : Icons.receipt_outlined,
+                              size: 15,
+                              color: (e.receiptImageUrl != null &&
+                                      e.receiptImageUrl!.isNotEmpty)
+                                  ? AppColors.success
+                                  : AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              (e.receiptImageUrl != null &&
+                                      e.receiptImageUrl!.isNotEmpty)
+                                  ? 'Bukti Nota Terlampir'
+                                  : 'Catatan Pengeluaran Kasir',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: (e.receiptImageUrl != null &&
+                                        e.receiptImageUrl!.isNotEmpty)
+                                    ? AppColors.success
+                                    : AppColors.textSecondary,
                               ),
                             ),
                           ],
-                          const SizedBox(height: 12),
-                          ElevatedButton(
-                            onPressed: () => _showReceiptDialog(e),
-                            child: const Text('Lihat Nota'),
+                        ),
+                        if (e.receiptImageUrl != null &&
+                            e.receiptImageUrl!.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: LocalImageView(
+                              path: e.receiptImageUrl!,
+                              height: 150,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ],
-                      ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => _showReceiptDialog(e),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          label: const Text('Lihat Detail & Nota'),
+                        ),
+                      ],
                     ),
-                  )),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

@@ -52,6 +52,12 @@ class ExportService {
     }
   }
 
+  static String _safeSlug(String raw) {
+    return raw
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+  }
+
   static Future<String> exportExcelReport({
     required String periodLabel,
     required double totalRevenue,
@@ -70,12 +76,11 @@ class ExportService {
     }
     final sheet = excel[sheetName];
 
-    // Atur lebar kolom agar tidak ada teks terpotong
-    sheet.setColumnWidth(0, 22); // Tanggal
-    sheet.setColumnWidth(1, 34); // Produk Ready
-    sheet.setColumnWidth(2, 18); // Harga
-    sheet.setColumnWidth(3, 24); // Jumlah Produk Terjual
-    sheet.setColumnWidth(4, 24); // Keterangan (Tunai / QRIS)
+    sheet.setColumnWidth(0, 22);
+    sheet.setColumnWidth(1, 34);
+    sheet.setColumnWidth(2, 18);
+    sheet.setColumnWidth(3, 24);
+    sheet.setColumnWidth(4, 24);
 
     int r = 0;
     sheet.appendRow([TextCellValue('LAPORAN PENJUALAN & KEUANGAN - RUMAH IBU CAKE')]);
@@ -86,14 +91,15 @@ class ExportService {
 
     sheet.appendRow([
       TextCellValue('Periode: $periodLabel'),
-      TextCellValue('Dicetak: ${AppFormatters.dateFull(DateTime.now())} ${AppFormatters.timeWib(DateTime.now())}'),
+      TextCellValue(
+          'Dicetak: ${AppFormatters.dateFull(DateTime.now())} ${AppFormatters.timeWib(DateTime.now())}'),
     ]);
     r++;
 
     sheet.appendRow([TextCellValue('')]);
     r++;
 
-    // TABEL 1: LAPORAN PENJUALAN PRODUK (Format Kolom Sesuai Permintaan)
+    // TABEL 1: LAPORAN PENJUALAN PRODUK
     sheet.appendRow([
       TextCellValue('Tanggal'),
       TextCellValue('Produk Ready'),
@@ -109,7 +115,7 @@ class ExportService {
 
     if (transactions.isEmpty) {
       sheet.appendRow([
-        TextCellValue(AppFormatters.dateShort(DateTime.now())),
+        TextCellValue('-'),
         TextCellValue('Belum ada produk terjual pada periode ini'),
         TextCellValue('Rp 0'),
         IntCellValue(0),
@@ -119,9 +125,8 @@ class ExportService {
       r++;
     } else {
       for (final tx in transactions) {
-        final methodLabel = tx.paymentMethod == PaymentMethod.tunai
-            ? 'Tunai'
-            : 'QRIS';
+        final methodLabel =
+            tx.paymentMethod == PaymentMethod.tunai ? 'Tunai' : 'QRIS';
         for (final item in tx.items) {
           final readyStock = stockLookup[item.productId];
           final productReadyLabel = readyStock != null
@@ -157,7 +162,6 @@ class ExportService {
       }
     }
 
-    // Baris Total Tabel Penjualan
     sheet.appendRow([
       TextCellValue('TOTAL PENJUALAN'),
       TextCellValue('${transactions.length} Transaksi'),
@@ -178,7 +182,77 @@ class ExportService {
     r += 2;
     sheet.appendRow([TextCellValue('')]);
 
-    // TABEL 2: RINGKASAN LABA RUGI & SALDO KAS
+    // TABEL 2: RINCIAN PENGELUARAN KASIR / TOKO
+    sheet.appendRow([
+      TextCellValue('Tanggal'),
+      TextCellValue('Keterangan Pengeluaran'),
+      TextCellValue('Nominal'),
+      TextCellValue('Metode'),
+      TextCellValue('Dicatat Oleh'),
+    ]);
+    _styleRow(sheet, r, 5, _headerStyle);
+    r++;
+
+    if (expenses.isEmpty) {
+      sheet.appendRow([
+        TextCellValue('-'),
+        TextCellValue('Tidak ada pengeluaran pada periode ini'),
+        TextCellValue('Rp 0'),
+        TextCellValue('-'),
+        TextCellValue('-'),
+      ]);
+      _styleRow(sheet, r, 5, _dataStyle());
+      r++;
+    } else {
+      for (final exp in expenses) {
+        sheet.appendRow([
+          TextCellValue(
+              '${AppFormatters.dateShort(exp.expenseDate)} ${AppFormatters.timeWib(exp.expenseDate)}'),
+          TextCellValue(exp.title),
+          TextCellValue(AppFormatters.rupiah(exp.amount)),
+          TextCellValue(exp.paymentMethod.label),
+          TextCellValue(exp.userName),
+        ]);
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r))
+            .cellStyle = _dataStyle(align: HorizontalAlign.Center);
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: r))
+            .cellStyle = _dataStyle(align: HorizontalAlign.Left);
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: r))
+            .cellStyle = _dataStyle(align: HorizontalAlign.Right);
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: r))
+            .cellStyle = _dataStyle(align: HorizontalAlign.Center);
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: r))
+            .cellStyle = _dataStyle(align: HorizontalAlign.Center);
+        r++;
+      }
+    }
+
+    sheet.appendRow([
+      TextCellValue('TOTAL PENGELUARAN'),
+      TextCellValue('${expenses.length} Catatan'),
+      TextCellValue(AppFormatters.rupiah(totalExpense)),
+      TextCellValue('-'),
+      TextCellValue('-'),
+    ]);
+    _styleRow(
+      sheet,
+      r,
+      5,
+      _dataStyle(
+        align: HorizontalAlign.Center,
+        bold: true,
+        bgHex: '#FEE2E2',
+      ),
+    );
+    r += 2;
+    sheet.appendRow([TextCellValue('')]);
+
+    // TABEL 3: RINGKASAN LABA RUGI & SALDO KAS
     sheet.appendRow([
       TextCellValue('Komponen Keuangan'),
       TextCellValue('Keterangan'),
@@ -188,11 +262,31 @@ class ExportService {
     r++;
 
     final summaryRows = [
-      ['Total Omzet Pendapatan', 'Pemasukan penjualan bersih', AppFormatters.rupiah(totalRevenue)],
-      ['Total Pengeluaran', '${expenses.length} catatan kas keluar', AppFormatters.rupiah(totalExpense)],
-      ['Laba Bersih Toko', 'Omzet dikurangi pengeluaran', AppFormatters.rupiah(totalRevenue - totalExpense)],
-      ['Saldo Kas Tunai', 'Posisi kas fisik laci/toko', AppFormatters.rupiah(tunaiBalance)],
-      ['Saldo Rekening / QRIS', 'Posisi saldo non-tunai', AppFormatters.rupiah(transferBalance)],
+      [
+        'Total Omzet Pendapatan',
+        'Pemasukan penjualan bersih',
+        AppFormatters.rupiah(totalRevenue)
+      ],
+      [
+        'Total Beban & Pengeluaran',
+        '${expenses.length} catatan pengeluaran kasir',
+        AppFormatters.rupiah(totalExpense)
+      ],
+      [
+        'Laba Bersih Toko',
+        'Omzet dikurangi pengeluaran',
+        AppFormatters.rupiah(totalRevenue - totalExpense)
+      ],
+      [
+        'Saldo Kas Tunai (Periode)',
+        'Tunai masuk dikurangi tunai keluar',
+        AppFormatters.rupiah(tunaiBalance)
+      ],
+      [
+        'Saldo Rekening / QRIS (Periode)',
+        'Non-tunai masuk dikurangi keluar',
+        AppFormatters.rupiah(transferBalance)
+      ],
     ];
 
     for (final row in summaryRows) {
@@ -213,8 +307,8 @@ class ExportService {
       r++;
     }
 
-    final filename =
-        'Laporan_IbuCake_${DateTime.now().millisecondsSinceEpoch}.xlsx';
+    final slug = _safeSlug(periodLabel);
+    final filename = 'Laporan_IbuCake_${slug.isEmpty ? "Periode" : slug}.xlsx';
     final bytes = excel.encode();
     if (bytes != null) {
       return saveAndOpenBytes(
@@ -248,10 +342,12 @@ class ExportService {
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 4),
-          pw.Text('Periode: $periodLabel • Dicetak: ${AppFormatters.dateFull(DateTime.now())}'),
+          pw.Text(
+              'Periode: $periodLabel • Dicetak: ${AppFormatters.dateFull(DateTime.now())}'),
           pw.Divider(height: 20),
           pw.Text('1. Ringkasan Keuangan',
-              style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+              style:
+                  pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 8),
           pw.TableHelper.fromTextArray(
             headers: ['Komponen', 'Nilai'],
@@ -259,42 +355,50 @@ class ExportService {
               ['Total Omzet Pendapatan', AppFormatters.rupiah(totalRevenue)],
               ['Total Beban & Pengeluaran', AppFormatters.rupiah(totalExpense)],
               ['Laba Bersih Toko', AppFormatters.rupiah(netProfit)],
-              ['Saldo Kas Tunai', AppFormatters.rupiah(tunaiBalance)],
-              ['Saldo Rekening / Transfer', AppFormatters.rupiah(transferBalance)],
+              ['Saldo Kas Tunai (Periode)', AppFormatters.rupiah(tunaiBalance)],
+              [
+                'Saldo Rekening / QRIS (Periode)',
+                AppFormatters.rupiah(transferBalance)
+              ],
             ],
           ),
           pw.SizedBox(height: 18),
           pw.Text('2. Rincian Transaksi Penjualan (${transactions.length})',
-              style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+              style:
+                  pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 8),
           if (transactions.isEmpty)
-            pw.Text('Tidak ada data transaksi.')
+            pw.Text('Tidak ada data transaksi pada periode ini.')
           else
             pw.TableHelper.fromTextArray(
-              headers: ['Tanggal', 'Produk', 'Jumlah', 'Keterangan', 'Total'],
+              headers: ['Tanggal', 'Produk', 'Jumlah', 'Metode', 'Total'],
               data: transactions
                   .expand((t) => t.items.map((it) => [
                         AppFormatters.dateShort(t.createdAt),
                         it.productName,
                         '${it.quantity}',
-                        t.paymentMethod == PaymentMethod.tunai ? 'Tunai' : 'QRIS',
+                        t.paymentMethod == PaymentMethod.tunai
+                            ? 'Tunai'
+                            : 'QRIS',
                         AppFormatters.rupiah(it.subtotal),
                       ]))
                   .toList(),
             ),
           pw.SizedBox(height: 18),
-          pw.Text('3. Rincian Pengeluaran (${expenses.length})',
-              style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+          pw.Text('3. Rincian Pengeluaran Toko (${expenses.length})',
+              style:
+                  pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 8),
           if (expenses.isEmpty)
-            pw.Text('Tidak ada data pengeluaran.')
+            pw.Text('Tidak ada data pengeluaran pada periode ini.')
           else
             pw.TableHelper.fromTextArray(
-              headers: ['Keterangan', 'Metode', 'Nominal'],
+              headers: ['Tanggal', 'Keterangan', 'Dicatat Oleh', 'Nominal'],
               data: expenses
                   .map((e) => [
+                        AppFormatters.dateShort(e.expenseDate),
                         e.title,
-                        e.paymentMethod.label,
+                        e.userName,
                         AppFormatters.rupiah(e.amount),
                       ])
                   .toList(),
@@ -303,8 +407,8 @@ class ExportService {
       ),
     );
 
-    final filename =
-        'Laporan_IbuCake_${DateTime.now().millisecondsSinceEpoch}.pdf';
+    final slug = _safeSlug(periodLabel);
+    final filename = 'Laporan_IbuCake_${slug.isEmpty ? "Periode" : slug}.pdf';
     final bytes = await pdf.save();
     return saveAndOpenBytes(bytes, filename, 'application/pdf');
   }
