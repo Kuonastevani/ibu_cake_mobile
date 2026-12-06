@@ -1502,6 +1502,52 @@ Future<void> main() async {
     });
   });
 
+    router.post('/api/admin/import-seed', (Request req) async {
+      final file = File('/app/rumah_ibu_cake_cloud.sql');
+      if (!await file.exists()) {
+        return _json({'message': 'File seed SQL tidak ditemukan di server.'},
+            status: 404);
+      }
+
+      final sqlContent = await file.readAsString();
+      final lines = const LineSplitter().convert(sqlContent);
+      final buffer = StringBuffer();
+      int executed = 0;
+      final errors = <String>[];
+
+      await db.query('SET FOREIGN_KEY_CHECKS = 0');
+      try {
+        for (final rawLine in lines) {
+          final line = rawLine.trim();
+          if (line.isEmpty || line.startsWith('--') || line.startsWith('/*')) {
+            continue;
+          }
+          buffer.writeln(rawLine);
+          if (line.endsWith(';')) {
+            final stmt = buffer.toString().trim();
+            buffer.clear();
+            if (stmt.toUpperCase().startsWith('INSERT INTO')) {
+              final ignoreStmt =
+                  stmt.replaceFirst(RegExp(r'^INSERT INTO', caseSensitive: false), 'INSERT IGNORE INTO');
+              try {
+                await db.query(ignoreStmt);
+                executed++;
+              } catch (e) {
+                errors.add(e.toString());
+              }
+            }
+          }
+        }
+      } finally {
+        await db.query('SET FOREIGN_KEY_CHECKS = 1');
+      }
+
+      return _json({
+        'message': 'Import data seed selesai.',
+        'statements_executed': executed,
+        'errors': errors,
+      });
+    });
   Middleware apiPrefixAlias() {
     return (Handler innerHandler) {
       return (Request req) {

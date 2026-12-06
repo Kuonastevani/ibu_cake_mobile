@@ -1,4 +1,4 @@
-﻿FROM dart:stable AS build
+FROM dart:stable AS build
 
 WORKDIR /app
 COPY pubspec.* ./
@@ -10,6 +10,7 @@ RUN dart compile exe bin/server.dart -o bin/server
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/bin/server /app/bin/server
+COPY --from=build /app/rumah_ibu_cake_cloud.sql /app/rumah_ibu_cake_cloud.sql
 
 EXPOSE 8080
 CMD ["/app/bin/server"]
