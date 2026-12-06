@@ -52,7 +52,16 @@ class OwnerSessionMonitorScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Monitoring Sesi Operasional')),
+      appBar: AppBar(
+        title: const Text('Monitoring Sesi Operasional'),
+        actions: [
+          IconButton(
+            tooltip: 'Muat Ulang Data Sesi',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => context.read<AppProvider>().syncAllFromBackend(),
+          ),
+        ],
+      ),
       body: sessions.isEmpty
           ? const EmptyStateView(
               icon: Icons.lock_clock_outlined,
@@ -135,3 +144,4 @@ class OwnerSessionMonitorScreen extends StatelessWidget {
     );
   }
 }
+

@@ -43,7 +43,13 @@
         name: json['name'] ?? '',
         price: (json['price'] as num?)?.toDouble() ?? 0.0,
         stock: json['stock'] ?? 0,
-        imageUrl: json['image_url'],
+        imageUrl: (() {
+          final raw =
+              (json['image_url'] ?? json['imageUrl'])?.toString().trim();
+          return (raw == null || raw.isEmpty || raw.startsWith('blob:'))
+              ? null
+              : raw;
+        })(),
         isActive: (json['is_active'] ?? 1) == 1 || json['is_active'] == true,
         updatedAt: json['updated_at'] != null
             ? DateTime.tryParse(json['updated_at'].toString())

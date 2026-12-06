@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+﻿import '../../core/services/cloudinary_service.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -8,12 +8,7 @@ import '../../models/finance_and_log_model.dart';
 import '../../models/transaction_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/common_cards.dart';
-
-class _ExpenseCat {
-  final String label;
-  final IconData icon;
-  const _ExpenseCat(this.label, this.icon);
-}
+import '../../widgets/local_image_view.dart';
 
 class KasirExpenseScreen extends StatefulWidget {
   const KasirExpenseScreen({super.key});
@@ -25,25 +20,32 @@ class KasirExpenseScreen extends StatefulWidget {
 class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _amountCtrl = TextEditingController();
-  String _selectedCategory = 'Bahan Baku';
-  PaymentMethod _paymentMethod = PaymentMethod.tunai;
   String? _receiptPath;
   ExpenseModel? _editingExpense;
 
-  final List<_ExpenseCat> _categories = const [
-    _ExpenseCat('Bahan Baku', Icons.egg_alt_outlined),
-    _ExpenseCat('Kemasan', Icons.inventory_2_outlined),
-    _ExpenseCat('Operasional', Icons.bolt_outlined),
-    _ExpenseCat('Lainnya', Icons.more_horiz_rounded),
-  ];
-
   Future<void> _pickReceiptImage() async {
-    final picker = ImagePicker();
-    final picked =
-        await picker.pickImage(source: ImageSource.gallery, imageQuality: 75);
-    if (picked != null) {
-      setState(() => _receiptPath = picked.path);
-    }
+    final picked = await ImagePicker().pickImage(
+                        source: ImageSource.gallery,
+                        maxWidth: 800,
+                        imageQuality: 80,
+                      );
+                      if (picked != null) {
+                        try {
+                          final bytes = await picked.readAsBytes();
+                          final secureUrl = await CloudinaryService.uploadImage(
+                            bytes: bytes,
+                            filename: picked.name,
+                            folder: 'ibu_cake/receipts',
+                          );
+                          if (!mounted) return;
+                          setState(() => _receiptPath = secureUrl);
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Gagal mengunggah foto nota: ')),
+                          );
+                        }
+                      }
   }
 
   Future<void> _saveExpense() async {
@@ -54,7 +56,8 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
     if (title.isEmpty || amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Isi nama keperluan dan nominal pengeluaran yang valid.')),
+          content: Text('Isi nama barang dan nominal pengeluaran yang valid.'),
+        ),
       );
       return;
     }
@@ -64,18 +67,18 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
       await provider.updateExpense(
         id: _editingExpense!.id,
         title: title,
-        category: _selectedCategory,
+        category: 'Operasional',
         amount: amount,
-        paymentMethod: _paymentMethod,
+        paymentMethod: PaymentMethod.tunai,
         receiptImageUrl: _receiptPath,
       );
       setState(() => _editingExpense = null);
     } else {
       final err = await provider.addExpense(
         title: title,
-        category: _selectedCategory,
+        category: 'Operasional',
         amount: amount,
-        paymentMethod: _paymentMethod,
+        paymentMethod: PaymentMethod.tunai,
         receiptImageUrl: _receiptPath,
       );
       if (!mounted) return;
@@ -93,7 +96,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Catatan pengeluaran tersimpan.'),
+        content: Text('Pengeluaran mendadak berhasil dicatat.'),
         backgroundColor: AppColors.success,
       ),
     );
@@ -103,9 +106,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
     setState(() {
       _editingExpense = e;
       _titleCtrl.text = e.title;
-      _amountCtrl.text = e.amount.toStringAsFixed(0);
-      _selectedCategory = e.category;
-      _paymentMethod = e.paymentMethod;
+      _amountCtrl.text = ThousandsSeparatorInputFormatter.formatDigits(e.amount.toStringAsFixed(0));
       _receiptPath = e.receiptImageUrl;
     });
   }
@@ -148,12 +149,12 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                       ],
                     ),
                     StatusPillBadge(
-                        text: '${todayExpenses.length} Pengeluaran Terdata'),
+                        text: '${todayExpenses.length} Pengeluaran'),
                   ],
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'TOTAL KAS KELUAR',
+                  'TOTAL KAS KELUAR (TUNAI)',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -174,10 +175,12 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                   children: const [
                     Icon(Icons.circle, size: 8, color: AppColors.danger),
                     SizedBox(width: 6),
-                    Text(
-                      'Sesuai nota fisik & kas kecil outlet counter',
-                      style: TextStyle(
-                          fontSize: 12, color: AppColors.textSecondary),
+                    Expanded(
+                      child: Text(
+                        'Otomatis memotong kas laci tunai sesi berjalan',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
                     ),
                   ],
                 ),
@@ -198,7 +201,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                       Text(
                         _editingExpense != null
                             ? 'Edit Pengeluaran'
-                            : 'Catat Pengeluaran Baru',
+                            : 'Catat Pengeluaran Mendadak',
                         style: const TextStyle(
                             fontSize: 17, fontWeight: FontWeight.w800),
                       ),
@@ -217,7 +220,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                     ],
                   ),
                   const Text(
-                    'Pilih nominal, kategori, metode bayar, dan lampirkan nota.',
+                    'Isi nama barang, nominal kas keluar, dan foto nota pembelian.',
                     style:
                         TextStyle(fontSize: 12, color: AppColors.textSecondary),
                   ),
@@ -230,7 +233,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                     controller: _titleCtrl,
                     decoration: const InputDecoration(
                       fillColor: AppColors.surfaceSoft,
-                      hintText: 'Contoh: Tepung Terigu 5 kg',
+                      hintText: 'Contoh: Plastik Kemasan / Gas LPG',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -241,88 +244,12 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                   TextField(
                     controller: _amountCtrl,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [ThousandsSeparatorInputFormatter()],
                     decoration: const InputDecoration(
                       fillColor: AppColors.surfaceSoft,
                       prefixText: 'Rp  ',
-                      hintText: '50000',
+                      hintText: '25000',
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Kategori Pengeluaran',
-                      style:
-                          TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _categories.map((cat) {
-                      final active = _selectedCategory == cat.label;
-                      return ChoiceChip(
-                        selected: active,
-                        selectedColor: AppColors.primary,
-                        backgroundColor: AppColors.surfaceSoft,
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(cat.icon,
-                                size: 15,
-                                color: active
-                                    ? Colors.white
-                                    : AppColors.textPrimary),
-                            const SizedBox(width: 5),
-                            Text(
-                              cat.label,
-                              style: TextStyle(
-                                color: active
-                                    ? Colors.white
-                                    : AppColors.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                        onSelected: (_) =>
-                            setState(() => _selectedCategory = cat.label),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Metode Pembayaran',
-                      style:
-                          TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Tunai'),
-                        selected: _paymentMethod == PaymentMethod.tunai,
-                        selectedColor: AppColors.primary,
-                        labelStyle: TextStyle(
-                          color: _paymentMethod == PaymentMethod.tunai
-                              ? Colors.white
-                              : AppColors.textPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (_) => setState(
-                            () => _paymentMethod = PaymentMethod.tunai),
-                      ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: const Text('Transfer'),
-                        selected:
-                            _paymentMethod == PaymentMethod.qrisTransfer,
-                        selectedColor: AppColors.primary,
-                        labelStyle: TextStyle(
-                          color:
-                              _paymentMethod == PaymentMethod.qrisTransfer
-                                  ? Colors.white
-                                  : AppColors.textPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (_) => setState(() =>
-                            _paymentMethod = PaymentMethod.qrisTransfer),
-                      ),
-                    ],
                   ),
                   const SizedBox(height: 12),
                   const Text('Foto Nota / Struk Pembelian',
@@ -345,23 +272,18 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                           Text(
                             _receiptPath != null
                                 ? 'Foto nota terlampir'
-                                : 'Belum ada foto nota',
+                                : 'Belum ada foto nota (opsional)',
                             style: const TextStyle(
                                 fontWeight: FontWeight.w700, fontSize: 13),
                           ),
-                          const Text(
-                            'Nota terverifikasi counter kasir',
-                            style: TextStyle(
-                                fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                           Row(
                             children: const [
                               Icon(Icons.camera_alt_outlined,
                                   size: 16, color: AppColors.primary),
                               SizedBox(width: 6),
                               Text(
-                                'Ambil / Ganti Foto',
+                                'Pilih / Ambil Foto Nota',
                                 style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 12,
@@ -396,7 +318,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                       style:
                           TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                   const SizedBox(width: 8),
-                  StatusPillBadge(text: '${todayExpenses.length} Transaksi'),
+                  StatusPillBadge(text: '${todayExpenses.length} Item'),
                 ],
               ),
               const Text('Terbaru di atas',
@@ -409,7 +331,7 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
             const EmptyStateView(
               icon: Icons.receipt_outlined,
               title: 'Belum ada pengeluaran hari ini',
-              subtitle: 'Catat pembelian bahan baku atau operasional di form atas.',
+              subtitle: 'Catat pengeluaran mendadak kasir lewat form di atas.',
             )
           else
             ...todayExpenses.map((e) => Container(
@@ -428,10 +350,15 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                           width: 52,
                           height: 52,
                           color: AppColors.surfaceSoft,
-                          child: e.receiptImageUrl != null &&
-                                  File(e.receiptImageUrl!).existsSync()
-                              ? Image.file(File(e.receiptImageUrl!),
-                                  fit: BoxFit.cover)
+                          child: (e.receiptImageUrl != null &&
+                                  e.receiptImageUrl!.isNotEmpty)
+                              ? LocalImageView(
+                                  path: e.receiptImageUrl!,
+                                  fit: BoxFit.cover,
+                                  fallback: const Icon(
+                                      Icons.receipt_long_rounded,
+                                      color: AppColors.primary),
+                                )
                               : const Icon(Icons.receipt_long_rounded,
                                   color: AppColors.primary),
                         ),
@@ -445,17 +372,11 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700, fontSize: 14)),
                             const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                StatusPillBadge(text: e.category),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '${AppFormatters.timeWib(e.expenseDate)} • ${e.paymentMethod.label}',
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.textSecondary),
-                                ),
-                              ],
+                            Text(
+                              '${AppFormatters.timeWib(e.expenseDate)} • Kas Tunai',
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textSecondary),
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -496,3 +417,6 @@ class _KasirExpenseScreenState extends State<KasirExpenseScreen> {
     );
   }
 }
+
+
+

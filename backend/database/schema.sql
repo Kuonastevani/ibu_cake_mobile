@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS product_images (
 -- 4. Tabel Operational Sessions (1 Sesi Operasional per Hari)
 CREATE TABLE IF NOT EXISTS operational_sessions (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  session_date DATE NOT NULL UNIQUE,
+  session_date DATE NOT NULL,
   opened_by INT NOT NULL,
   opened_at DATETIME NOT NULL,
   opening_cash DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -181,3 +181,4 @@ INSERT IGNORE INTO products (id, name, price, stock, created_by) VALUES
 (6, 'Bolu Marmer Jadul', 120000, 15, 1),
 (7, 'Lapis Legit Spesial', 220000, 10, 1),
 (8, 'Sus Vla Vanilla', 24000, 30, 1);
+

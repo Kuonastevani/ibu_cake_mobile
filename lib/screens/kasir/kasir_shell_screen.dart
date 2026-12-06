@@ -50,28 +50,14 @@ class _KasirShellScreenState extends State<KasirShellScreen> {
               ),
               _menuTile(
                 icon: Icons.bakery_dining_outlined,
-                title: 'Kelola Produk',
-                subtitle: 'Tambah, ubah harga, foto, & hapus katalog kue',
+                title: 'Kelola Produk & Stok',
+                subtitle: 'Katalog kue, harga, foto, stok, & riwayat mutasi',
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.push(
                       context,
                       MaterialPageRoute(
-                          builder: (_) =>
-                              const ProductStockScreen(initialTab: 0)));
-                },
-              ),
-              _menuTile(
-                icon: Icons.inventory_outlined,
-                title: 'Kelola Stok & Riwayat Stok',
-                subtitle: 'Tambah/kurangi stok tersedia & lihat mutasi',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) =>
-                              const ProductStockScreen(initialTab: 1)));
+                          builder: (_) => const ProductStockScreen()));
                 },
               ),
               _menuTile(
@@ -162,3 +148,4 @@ class _KasirShellScreenState extends State<KasirShellScreen> {
     );
   }
 }
+

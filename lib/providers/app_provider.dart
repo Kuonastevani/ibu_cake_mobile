@@ -207,23 +207,7 @@ class AppProvider extends ChangeNotifier {
     _api.setToken(null);
     notifyListeners();
   }
-
-  Future<void> syncAllFromBackend() async {
-    if (!_backendOnline) return;
-    try {
-      final prodRes = await _api.get('/products');
-      final list = prodRes['data'] as List<dynamic>? ?? [];
-      if (list.isNotEmpty) {
-        _products
-          ..clear()
-          ..addAll(list.map((e) => ProductModel.fromJson(e)));
-      }
-      final sessRes = await _api.get('/sessions/active');
-      if (sessRes['data'] != null) {
-        _activeSession = OperationalSessionModel.fromJson(sessRes['data']);
-      }
-    } catch (_) {}
-  }
+
 
   // ================= OPERATIONAL SESSION (1/DAY) =================
   double get currentSessionExpectedCash {
@@ -242,7 +226,7 @@ class AppProvider extends ChangeNotifier {
     return _activeSession!.openingCash + cashIn - cashOut;
   }
 
-  Future<String?> openDailySession(double openingCash) async {
+  Future<String?> openDailySession(double openingCash, {DateTime? sessionDate}) async {
     if (_currentUser == null) return 'Sesi login tidak valid.';
     if (hasOpenSession) return 'Sesi operasional hari ini sudah dibuka.';
 
@@ -259,10 +243,18 @@ class AppProvider extends ChangeNotifier {
     if (_backendOnline) {
       try {
         final res = await _api.post('/sessions/open', {
-          'opening_cash': openingCash,
+          'opening_cash': openingCash, 'session_date': (sessionDate ?? DateTime.now()).toIso8601String(),
         });
         _activeSession = OperationalSessionModel.fromJson(res['data']);
-        notifyListeners();
+            try {
+      final histRes = await _api.get('/sessions');
+      final hList = (histRes['data'] as List<dynamic>? ?? []);
+      _sessionHistory
+        ..clear()
+        ..addAll(hList.map((e) => OperationalSessionModel.fromJson(e as Map<String, dynamic>)));
+    } catch (_) {}
+
+    notifyListeners();
         return null;
       } catch (e) {
         return e.toString();
@@ -563,138 +555,10 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
-  // ================= PRODUCTS & STOCK =================
-  Future<void> addProduct({
-    required String name,
-    required double price,
-    required int stock,
-    String? imageUrl,
-  }) async {
-    final newId = _products.isEmpty
-        ? 1
-        : _products.map((e) => e.id).reduce((a, b) => a > b ? a : b) + 1;
-    final prod = ProductModel(
-      id: newId,
-      name: name.trim(),
-      price: price,
-      stock: stock,
-      imageUrl: imageUrl,
-      updatedAt: DateTime.now(),
-    );
-    _products.insert(0, prod);
-    _stockMovements.insert(
-      0,
-      StockMovementModel(
-        id: DateTime.now().microsecondsSinceEpoch,
-        productId: newId,
-        productName: prod.name,
-        userName: _currentUser?.name ?? 'Staff',
-        movementType: 'initial',
-        quantityChange: stock,
-        stockBefore: 0,
-        stockAfter: stock,
-        note: 'Stok awal produk baru',
-        createdAt: DateTime.now(),
-      ),
-    );
-    _logActivity(
-      actionType: 'CREATE_PRODUCT',
-      entityType: 'product',
-      description:
-          'Menambah produk "${prod.name}" (Harga: Rp ${price.toStringAsFixed(0)}, Stok: $stock)',
-    );
-    notifyListeners();
-  }
-
-  Future<void> updateProduct({
-    required int id,
-    required String name,
-    required double price,
-    required int stock,
-    String? imageUrl,
-  }) async {
-    final idx = _products.indexWhere((p) => p.id == id);
-    if (idx < 0) return;
-    final old = _products[idx];
-    _products[idx] = old.copyWith(
-      name: name.trim(),
-      price: price,
-      stock: stock,
-      imageUrl: imageUrl ?? old.imageUrl,
-    );
-    if (old.stock != stock) {
-      _stockMovements.insert(
-        0,
-        StockMovementModel(
-          id: DateTime.now().microsecondsSinceEpoch,
-          productId: id,
-          productName: name.trim(),
-          userName: _currentUser?.name ?? 'Staff',
-          movementType: 'adjustment',
-          quantityChange: stock - old.stock,
-          stockBefore: old.stock,
-          stockAfter: stock,
-          note: 'Pembaruan stok via edit produk',
-          createdAt: DateTime.now(),
-        ),
-      );
-    }
-    _logActivity(
-      actionType: 'UPDATE_PRODUCT',
-      entityType: 'product',
-      description:
-          'Mengubah produk "${old.name}" -> "${name.trim()}" (Harga: Rp ${price.toStringAsFixed(0)}, Stok: $stock)',
-    );
-    notifyListeners();
-  }
-
-  Future<void> deleteProduct(int id) async {
-    final idx = _products.indexWhere((p) => p.id == id);
-    if (idx < 0) return;
-    final target = _products[idx];
-    _products[idx] = target.copyWith(isActive: false);
-    _cart.removeWhere((c) => c.product.id == id);
-    _logActivity(
-      actionType: 'DELETE_PRODUCT',
-      entityType: 'product',
-      description: 'Menghapus produk "${target.name}"',
-    );
-    notifyListeners();
-  }
-
-  Future<void> adjustStock({
-    required int productId,
-    required int delta,
-    required String note,
-  }) async {
-    final idx = _products.indexWhere((p) => p.id == productId);
-    if (idx < 0) return;
-    final old = _products[idx];
-    final next = (old.stock + delta).clamp(0, 999999);
-    _products[idx] = old.copyWith(stock: next);
-    _stockMovements.insert(
-      0,
-      StockMovementModel(
-        id: DateTime.now().microsecondsSinceEpoch,
-        productId: productId,
-        productName: old.name,
-        userName: _currentUser?.name ?? 'Staff',
-        movementType: delta >= 0 ? 'restock' : 'adjustment',
-        quantityChange: next - old.stock,
-        stockBefore: old.stock,
-        stockAfter: next,
-        note: note.trim().isEmpty ? 'Penyesuaian stok manual' : note.trim(),
-        createdAt: DateTime.now(),
-      ),
-    );
-    _logActivity(
-      actionType: 'ADJUST_STOCK',
-      entityType: 'stock',
-      description:
-          'Stok "${old.name}" berubah dari ${old.stock} menjadi $next (${note.trim()})',
-    );
-    notifyListeners();
-  }
+  // ================= PRODUCTS & STOCK =================
+
+
+
 
   // ================= EXPENSES =================
   Future<String?> addExpense({
@@ -930,4 +794,146 @@ class AppProvider extends ChangeNotifier {
       ),
     );
   }
-}
+
+  Future<void> refreshProducts() async {
+    try {
+      final res = await _api.get('/products');
+      final list = (res['data'] as List<dynamic>? ?? []);
+      _products
+        ..clear()
+        ..addAll(
+          list.map((e) =>
+              ProductModel.fromJson(Map<String, dynamic>.from(e as Map))),
+        );
+      notifyListeners();
+    } catch (_) {}
+  }
+  Future<void> addProduct({
+    required String name,
+    required double price,
+    required int stock,
+    String? imageUrl,
+  }) async {
+    await _api.post('/products', {
+      'name': name.trim(),
+      'price': price,
+      'stock': stock,
+      'image_url': imageUrl,
+    });
+    await refreshProducts();
+  }
+
+  Future<void> updateProduct({
+    required int id,
+    required String name,
+    required double price,
+    required int stock,
+    String? imageUrl,
+  }) async {
+    await _api.put('/products/$id', {
+      'name': name.trim(),
+      'price': price,
+      'stock': stock,
+      'image_url': imageUrl,
+    });
+    await refreshProducts();
+  }
+
+  Future<void> deleteProduct(int id) async {
+    await _api.delete('/products/$id');
+    await refreshProducts();
+  }
+
+  Future<void> adjustStock({
+    required int productId,
+    required int delta,
+    String note = '',
+  }) async {
+    await _api.post('/products/$productId/stock', {
+      'delta': delta,
+      'note': note.trim(),
+    });
+    await refreshProducts();
+  }
+  Future<void> syncAllFromBackend() async {
+    if (!_backendOnline) return;
+
+    try {
+      final prodRes = await _api.get('/products');
+      final list = prodRes['data'] as List<dynamic>? ?? [];
+      _products
+        ..clear()
+        ..addAll(list.map(
+            (e) => ProductModel.fromJson(Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    try {
+      final sessRes = await _api.get('/sessions/active');
+      if (sessRes['data'] != null) {
+        _activeSession = OperationalSessionModel.fromJson(
+            Map<String, dynamic>.from(sessRes['data'] as Map));
+      } else {
+        _activeSession = null;
+      }
+    } catch (_) {}
+
+    try {
+      final histRes = await _api.get('/sessions');
+      final hList = histRes['data'] as List<dynamic>? ?? [];
+      _sessionHistory
+        ..clear()
+        ..addAll(hList.map((e) => OperationalSessionModel.fromJson(
+            Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    try {
+      final txRes = await _api.get('/transactions');
+      final txList = txRes['data'] as List<dynamic>? ?? [];
+      _transactions
+        ..clear()
+        ..addAll(txList.map((e) =>
+            TransactionModel.fromJson(Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    try {
+      final expRes = await _api.get('/expenses');
+      final expList = expRes['data'] as List<dynamic>? ?? [];
+      _expenses
+        ..clear()
+        ..addAll(expList.map(
+            (e) => ExpenseModel.fromJson(Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    try {
+      final smRes = await _api.get('/stock-movements');
+      final smList = smRes['data'] as List<dynamic>? ?? [];
+      _stockMovements
+        ..clear()
+        ..addAll(smList.map((e) => StockMovementModel.fromJson(
+            Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    if (isOwner) {
+      try {
+        final finRes = await _api.get('/finance');
+        _tunaiBalance =
+            (finRes['tunai_balance'] as num?)?.toDouble() ?? _tunaiBalance;
+        _transferBalance = (finRes['transfer_balance'] as num?)?.toDouble() ??
+            _transferBalance;
+      } catch (_) {}
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> syncAll() => syncAllFromBackend();}
+
+
+
+
+
+
+
+
+
+

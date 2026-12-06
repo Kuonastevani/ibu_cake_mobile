@@ -1,13 +1,15 @@
-﻿import 'dart:io';
+﻿import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/services/cloudinary_service.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/product_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/brand_header.dart';
 import '../../widgets/common_cards.dart';
+import '../../widgets/local_image_view.dart';
 
 class ProductStockScreen extends StatefulWidget {
   final int initialTab;
@@ -18,23 +20,35 @@ class ProductStockScreen extends StatefulWidget {
 }
 
 class _ProductStockScreenState extends State<ProductStockScreen> {
-  late int _tabIndex;
-  String _query = '';
-  bool _onlyLowStock = false;
+  late int _tab;
 
   @override
   void initState() {
     super.initState();
-    _tabIndex = widget.initialTab;
+    _tab = widget.initialTab;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AppProvider>().syncAll();
+    });
   }
 
-  Future<void> _showProductForm({ProductModel? existing}) async {
+  Future<void> _showProductFormSheet({ProductModel? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final priceCtrl = TextEditingController(
-        text: existing != null ? existing.price.toStringAsFixed(0) : '');
-    final stockCtrl =
-        TextEditingController(text: existing != null ? '${existing.stock}' : '');
-    String? imagePath = existing?.imageUrl;
+      text: existing != null
+          ? ThousandsSeparatorInputFormatter.formatDigits(
+              existing.price.toStringAsFixed(0))
+          : '',
+    );
+    final stockCtrl = TextEditingController(
+      text: existing != null ? '${existing.stock}' : '10',
+    );
+    String? existingUrl =
+        (existing?.imageUrl != null && !existing!.imageUrl!.startsWith('blob:'))
+            ? existing.imageUrl
+            : null;
+    Uint8List? pickedBytes;
+    String pickedFilename = 'product.jpg';
+    bool isSaving = false;
 
     await showModalBottomSheet(
       context: context,
@@ -46,7 +60,11 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(
-              20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -58,89 +76,141 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
                       fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 14),
-                InkWell(
-                  onTap: () async {
-                    final picked = await ImagePicker().pickImage(
-                        source: ImageSource.gallery, imageQuality: 75);
-                    if (picked != null) {
-                      setModalState(() => imagePath = picked.path);
-                    }
-                  },
-                  child: Container(
-                    height: 110,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceSoft,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: imagePath != null && File(imagePath!).existsSync()
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Image.file(File(imagePath!),
-                                fit: BoxFit.cover),
-                          )
-                        : Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: const [
-                              Icon(Icons.add_a_photo_outlined,
-                                  color: AppColors.primary, size: 28),
-                              SizedBox(height: 6),
-                              Text('Pilih / Ganti Foto Produk',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12)),
-                            ],
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'Nama Produk *'),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: priceCtrl,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [ThousandsSeparatorInputFormatter()],
                   decoration: const InputDecoration(
                       labelText: 'Harga Jual *', prefixText: 'Rp '),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: stockCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Jumlah Stok *'),
+                  decoration: const InputDecoration(
+                      labelText: 'Stok Tersedia *', suffixText: 'unit'),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 64,
+                        height: 64,
+                        color: AppColors.surfaceSoft,
+                        child: pickedBytes != null
+                            ? Image.memory(
+                                pickedBytes!,
+                                width: 64,
+                                height: 64,
+                                fit: BoxFit.cover,
+                              )
+                            : LocalImageView(
+                                path: existingUrl,
+                                width: 64,
+                                height: 64,
+                                fit: BoxFit.cover,
+                                fallback: const Icon(Icons.cake_rounded,
+                                    color: AppColors.primary, size: 28),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final picked = await ImagePicker().pickImage(
+                                  source: ImageSource.gallery,
+                                  maxWidth: 800,
+                                  imageQuality: 80,
+                                );
+                                if (picked != null) {
+                                  final bytes = await picked.readAsBytes();
+                                  setModalState(() {
+                                    pickedBytes = bytes;
+                                    pickedFilename = picked.name;
+                                  });
+                                }
+                              },
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: Text(
+                          (pickedBytes != null || existingUrl != null)
+                              ? 'Ganti Foto Produk'
+                              : 'Pilih Foto Produk',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
-                  onPressed: () async {
-                    final name = nameCtrl.text.trim();
-                    final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
-                    final stock = int.tryParse(stockCtrl.text.trim()) ?? -1;
-                    if (name.isEmpty || price <= 0 || stock < 0) return;
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          final name = nameCtrl.text.trim();
+                          final price =
+                              ThousandsSeparatorInputFormatter.parseValue(
+                                  priceCtrl.text);
+                          final stock =
+                              int.tryParse(stockCtrl.text.trim()) ?? -1;
+                          if (name.isEmpty || price <= 0 || stock < 0) return;
 
-                    final provider = context.read<AppProvider>();
-                    if (existing == null) {
-                      await provider.addProduct(
-                        name: name,
-                        price: price,
-                        stock: stock,
-                        imageUrl: imagePath,
-                      );
-                    } else {
-                      await provider.updateProduct(
-                        id: existing.id,
-                        name: name,
-                        price: price,
-                        stock: stock,
-                        imageUrl: imagePath,
-                      );
-                    }
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: Text(existing == null
-                      ? 'Simpan Produk'
-                      : 'Simpan Perubahan'),
+                          setModalState(() => isSaving = true);
+                          final provider = context.read<AppProvider>();
+                          final messenger = ScaffoldMessenger.of(context);
+
+                          try {
+                            String? finalImageUrl = existingUrl;
+                            if (pickedBytes != null) {
+                              finalImageUrl =
+                                  await CloudinaryService.uploadImage(
+                                bytes: pickedBytes!,
+                                filename: pickedFilename,
+                                folder: 'ibu_cake/products',
+                              );
+                            }
+
+                            if (existing == null) {
+                              await provider.addProduct(
+                                name: name,
+                                price: price,
+                                stock: stock,
+                                imageUrl: finalImageUrl,
+                              );
+                            } else {
+                              await provider.updateProduct(
+                                id: existing.id,
+                                name: name,
+                                price: price,
+                                stock: stock,
+                                imageUrl: finalImageUrl,
+                              );
+                            }
+                            await provider.syncAll();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } catch (e) {
+                            setModalState(() => isSaving = false);
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal menyimpan produk: $e'),
+                                backgroundColor: AppColors.danger,
+                              ),
+                            );
+                          }
+                        },
+                  child: Text(isSaving
+                      ? 'Mengunggah ke Cloud & Menyimpan...'
+                      : (existing == null
+                          ? 'Simpan Produk'
+                          : 'Perbarui Produk')),
                 ),
               ],
             ),
@@ -150,68 +220,318 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
     );
   }
 
-  Future<void> _showAdjustStockDialog(ProductModel p) async {
+  Future<void> _showStockAdjustSheet(ProductModel product) async {
+    bool isAdd = true;
     final qtyCtrl = TextEditingController(text: '5');
     final noteCtrl = TextEditingController();
-    bool isAdd = true;
 
-    await showDialog(
+    await showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text('Atur Stok: ${p.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
+        builder: (ctx, setSheet) {
+          final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+          final previewStock = isAdd
+              ? product.stock + qty
+              : (product.stock - qty).clamp(0, 99999);
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ChoiceChip(
-                    label: const Text('+ Tambah Stok'),
-                    selected: isAdd,
-                    onSelected: (_) => setDlgState(() => isAdd = true),
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.border,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('- Kurangi Stok'),
-                    selected: !isAdd,
-                    onSelected: (_) => setDlgState(() => isAdd = false),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(Icons.inventory_2_rounded,
+                            color: AppColors.primary, size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'PENYESUAIAN STOK PRODUK',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              product.name,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSoft,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Stok Saat Ini',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary)),
+                            Text('${product.stock} unit',
+                                style: const TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.w800)),
+                          ],
+                        ),
+                        const Icon(Icons.arrow_forward_rounded,
+                            color: AppColors.primary),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            const Text('Stok Setelah Diubah',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary)),
+                            Text(
+                              '$previewStock unit',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: isAdd
+                                    ? AppColors.success
+                                    : AppColors.danger,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setSheet(() => isAdd = true),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: isAdd
+                                  ? AppColors.success
+                                  : AppColors.surfaceSoft,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isAdd
+                                    ? AppColors.success
+                                    : AppColors.border,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.add_circle_outline_rounded,
+                                    size: 18,
+                                    color: isAdd
+                                        ? Colors.white
+                                        : AppColors.textPrimary),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Tambah Stok',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
+                                    color: isAdd
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setSheet(() => isAdd = false),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: !isAdd
+                                  ? AppColors.danger
+                                  : AppColors.surfaceSoft,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: !isAdd
+                                    ? AppColors.danger
+                                    : AppColors.border,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.remove_circle_outline_rounded,
+                                    size: 18,
+                                    color: !isAdd
+                                        ? Colors.white
+                                        : AppColors.textPrimary),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Kurangi Stok',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
+                                    color: !isAdd
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('Jumlah Unit *',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: qtyCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setSheet(() {}),
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800),
+                    decoration: const InputDecoration(
+                      fillColor: AppColors.surfaceSoft,
+                      suffixText: 'unit',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [1, 5, 10, 20].map((preset) {
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: preset == 20 ? 0 : 8),
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              backgroundColor: AppColors.surfaceSoft,
+                              side: const BorderSide(color: AppColors.border),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () {
+                              qtyCtrl.text = '$preset';
+                              setSheet(() {});
+                            },
+                            child: Text(
+                              '$preset unit',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Catatan Mutasi (Opsional)',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      fillColor: AppColors.surfaceSoft,
+                      hintText: 'Contoh: Produksi pagi / Kue rusak',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 1,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 50),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(25)),
+                          ),
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Batal'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            final q = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+                            if (q <= 0) return;
+                            await context.read<AppProvider>().adjustStock(
+                                  productId: product.id,
+                                  delta: isAdd ? q : -q,
+                                  note: noteCtrl.text,
+                                );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          icon: const Icon(Icons.check_rounded),
+                          label: const Text('Terapkan Stok'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: qtyCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Jumlah Unit'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: noteCtrl,
-                decoration: const InputDecoration(
-                    labelText: 'Keterangan (mis. Produksi pagi / Rusak)'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Batal')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 42)),
-              onPressed: () async {
-                final val = int.tryParse(qtyCtrl.text.trim()) ?? 0;
-                if (val <= 0) return;
-                await context.read<AppProvider>().adjustStock(
-                      productId: p.id,
-                      delta: isAdd ? val : -val,
-                      note: noteCtrl.text,
-                    );
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Terapkan'),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -219,22 +539,20 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AppProvider>();
-    final items = provider.products.where((p) {
-      final matchQuery = p.name.toLowerCase().contains(_query.toLowerCase());
-      final matchFilter = !_onlyLowStock || p.stock <= 10;
-      return matchQuery && matchFilter;
-    }).toList();
+    final products = provider.products;
+    final movements = provider.stockMovements;
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Kelola Produk & Stok')),
-      floatingActionButton: _tabIndex == 0
+      appBar: AppBar(title: const Text('Kelola Produk & Stok'), actions: [IconButton(tooltip: 'Sinkronkan Produk', icon: const Icon(Icons.refresh_rounded), onPressed: () => context.read<AppProvider>().refreshProducts())]),
+      floatingActionButton: _tab == 0
           ? FloatingActionButton.extended(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
-              onPressed: () => _showProductForm(),
+              onPressed: () => _showProductFormSheet(),
               icon: const Icon(Icons.add_rounded),
-              label: const Text('Tambah Produk'),
+              label: const Text('Produk Baru',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
             )
           : null,
       body: Column(
@@ -246,169 +564,156 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
               leftIcon: Icons.bakery_dining_outlined,
               rightLabel: 'Stok & Mutasi',
               rightIcon: Icons.inventory_2_outlined,
-              selectedIndex: _tabIndex,
-              onChanged: (i) => setState(() => _tabIndex = i),
+              selectedIndex: _tab,
+              onChanged: (i) => setState(() => _tab = i),
             ),
           ),
-          if (_tabIndex == 0) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      onChanged: (v) => setState(() => _query = v),
-                      decoration: const InputDecoration(
-                        hintText: 'Cari produk...',
-                        prefixIcon: Icon(Icons.search),
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    label: const Text('Stok Menipis'),
-                    selected: _onlyLowStock,
-                    onSelected: (v) => setState(() => _onlyLowStock = v),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 80),
-                itemCount: items.length,
-                itemBuilder: (ctx, i) {
-                  final p = items[i];
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(12),
-                      leading: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          width: 52,
-                          height: 52,
-                          color: AppColors.surfaceSoft,
-                          child: p.imageUrl != null &&
-                                  File(p.imageUrl!).existsSync()
-                              ? Image.file(File(p.imageUrl!), fit: BoxFit.cover)
-                              : const Icon(Icons.cake_outlined,
-                                  color: AppColors.primary),
-                        ),
-                      ),
-                      title: Text(p.name,
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text(
-                        '${AppFormatters.rupiah(p.price)} • Stok: ${p.stock} (${p.stock > 0 ? "Tersedia" : "Habis"})',
-                        style: TextStyle(
-                          color: p.stock > 0
-                              ? AppColors.textSecondary
-                              : AppColors.danger,
-                        ),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined,
-                                color: AppColors.primary),
-                            onPressed: () => _showProductForm(existing: p),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline,
-                                color: AppColors.danger),
-                            onPressed: () async {
-                              final ok = await showConfirmDeleteDialog(
-                                context,
-                                title: 'Hapus Produk?',
-                                message: 'Hapus "${p.name}" dari katalog?',
-                              );
-                              if (ok && mounted) {
-                                await provider.deleteProduct(p.id);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ] else ...[
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  const Text('Kontrol Stok Cepat',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  ...provider.products.map((p) => Card(
-                        margin: const EdgeInsets.only(bottom: 8),
+          Expanded(
+            child: _tab == 0
+                ? ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+                    itemCount: products.length,
+                    itemBuilder: (ctx, i) {
+                      final p = products[i];
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          leading: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              width: 50,
+                              height: 50,
+                              color: AppColors.surfaceSoft,
+                              child: (p.imageUrl != null &&
+                                      p.imageUrl!.isNotEmpty)
+                                  ? LocalImageView(
+                                      path: p.imageUrl!,
+                                      width: 50,
+                                      height: 50,
+                                      fit: BoxFit.cover,
+                                      fallback: const Icon(Icons.cake_rounded,
+                                          color: AppColors.primary),
+                                    )
+                                  : const Icon(Icons.cake_rounded,
+                                      color: AppColors.primary),
+                            ),
+                          ),
                           title: Text(p.name,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700)),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 15)),
                           subtitle: Text(
-                              'Status: ${p.stock > 0 ? "Tersedia" : "Habis"}'),
+                            '${AppFormatters.rupiah(p.price)} • Stok: ${p.stock} unit',
+                            style: const TextStyle(fontSize: 12),
+                          ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              StatusPillBadge(
-                                text: '${p.stock} unit',
-                                backgroundColor: p.stock > 0
-                                    ? AppColors.successLight
-                                    : AppColors.dangerLight,
-                                textColor: p.stock > 0
-                                    ? AppColors.success
-                                    : AppColors.danger,
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined,
+                                    color: AppColors.primary, size: 20),
+                                onPressed: () =>
+                                    _showProductFormSheet(existing: p),
                               ),
-                              const SizedBox(width: 8),
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                    minimumSize: const Size(76, 36),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10)),
-                                onPressed: () => _showAdjustStockDialog(p),
-                                child: const Text('Ubah',
-                                    style: TextStyle(fontSize: 12)),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    color: AppColors.danger, size: 20),
+                                onPressed: () async {
+                                  final ok = await showConfirmDeleteDialog(
+                                    context,
+                                    title: 'Hapus Produk?',
+                                    message:
+                                        'Produk "${p.name}" akan dihapus dari daftar jual.',
+                                  );
+                                  if (ok && mounted) {
+                                    await provider.deleteProduct(p.id);
+                                  }
+                                },
                               ),
                             ],
                           ),
                         ),
-                      )),
-                  const SizedBox(height: 16),
-                  const Text('Riwayat Perubahan Stok',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  if (provider.stockMovements.isEmpty)
-                    const EmptyStateView(
-                      icon: Icons.swap_vert_rounded,
-                      title: 'Belum ada riwayat mutasi stok',
-                      subtitle:
-                          'Perubahan stok dari penjualan atau restock tercatat otomatis.',
-                    )
-                  else
-                    ...provider.stockMovements.map((m) => Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Text(
-                                '${m.productName} (${m.quantityChange >= 0 ? "+${m.quantityChange}" : m.quantityChange})'),
-                            subtitle: Text(
-                                '${m.note} • ${m.stockBefore} → ${m.stockAfter} oleh ${m.userName}'),
-                            trailing: Text(AppFormatters.timeWib(m.createdAt),
-                                style: const TextStyle(fontSize: 11)),
-                          ),
-                        )),
-                ],
-              ),
-            ),
-          ],
+                      );
+                    },
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      const Text('Kontrol Stok Cepat',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 10),
+                      ...products.map((p) => Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              title: Text(p.name,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                              subtitle: Text(
+                                  'Status: ${p.stock <= 0 ? 'Habis' : p.stock <= 5 ? 'Menipis' : 'Tersedia'}'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  StatusPillBadge(
+                                    text: '${p.stock} unit',
+                                    backgroundColor: p.stock <= 0
+                                        ? AppColors.dangerLight
+                                        : p.stock <= 5
+                                            ? AppColors.warningLight
+                                            : AppColors.successLight,
+                                    textColor: p.stock <= 0
+                                        ? AppColors.danger
+                                        : p.stock <= 5
+                                            ? AppColors.warning
+                                            : AppColors.success,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      minimumSize: const Size(64, 34),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12),
+                                    ),
+                                    onPressed: () => _showStockAdjustSheet(p),
+                                    child: const Text('Ubah',
+                                        style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )),
+                      const SizedBox(height: 18),
+                      const Text('Riwayat Perubahan Stok',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 10),
+                      if (movements.isEmpty)
+                        const EmptyStateView(
+                          icon: Icons.history_rounded,
+                          title: 'Belum ada mutasi stok',
+                          subtitle:
+                              'Setiap penjualan dan restock tercatat di sini.',
+                        )
+                      else
+                        ...movements.map((m) => Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: ListTile(
+                                title: Text(
+                                    '${m.productName} (${m.quantityChange >= 0 ? "+${m.quantityChange}" : m.quantityChange})',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13)),
+                                subtitle: Text(
+                                    '${m.note} • ${m.stockBefore} → ${m.stockAfter} unit\n${AppFormatters.dateShort(m.createdAt)} ${AppFormatters.timeWib(m.createdAt)}'),
+                              ),
+                            )),
+                    ],
+                  ),
+          ),
         ],
       ),
     );
   }
 }
+

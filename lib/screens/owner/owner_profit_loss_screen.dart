@@ -382,6 +382,7 @@ class _OwnerProfitLossScreenState extends State<OwnerProfitLossScreen> {
                             transferBalance: provider.transferBalance,
                             transactions: txs,
                             expenses: exps,
+                            products: provider.products,
                           );
                           if (mounted) setState(() => _exporting = false);
                         },
@@ -431,3 +432,4 @@ class _OwnerProfitLossScreenState extends State<OwnerProfitLossScreen> {
     );
   }
 }
+

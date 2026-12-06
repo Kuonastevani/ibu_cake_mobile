@@ -90,5 +90,6 @@ class ApiService {
       decoded['message']?.toString() ?? 'Terjadi kesalahan (${res.statusCode})',
       statusCode: res.statusCode,
     );
-  }
-}
+  }}
+
+

@@ -18,7 +18,6 @@ class BrandAppBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: AppColors.surface,
       padding: EdgeInsets.only(
         top: MediaQuery.of(context).padding.top + 10,
         left: 16,
@@ -184,3 +183,4 @@ class DualPillSwitcher extends StatelessWidget {
     );
   }
 }
+

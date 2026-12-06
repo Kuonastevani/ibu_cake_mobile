@@ -214,6 +214,7 @@ class _CheckoutReceiptScreenState extends State<CheckoutReceiptScreen> {
               TextField(
                 controller: _cashCtrl,
                 keyboardType: TextInputType.number,
+                    inputFormatters: [ThousandsSeparatorInputFormatter()],
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   prefixText: 'Rp ',
@@ -429,3 +430,4 @@ class _CheckoutReceiptScreenState extends State<CheckoutReceiptScreen> {
     );
   }
 }
+

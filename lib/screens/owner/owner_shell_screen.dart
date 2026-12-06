@@ -6,7 +6,6 @@ import '../shared/profile_screen.dart';
 import 'owner_activity_log_screen.dart';
 import 'owner_dashboard_screen.dart';
 import 'owner_expense_detail_screen.dart';
-import 'owner_finance_screen.dart';
 import 'owner_profit_loss_screen.dart';
 import 'owner_session_monitor_screen.dart';
 import 'owner_transactions_screen.dart';
@@ -39,18 +38,7 @@ class _OwnerShellScreenState extends State<OwnerShellScreen> {
               const Text('Menu Manajemen Owner',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               const SizedBox(height: 10),
-              _menuTile(
-                icon: Icons.account_balance_wallet_outlined,
-                title: 'Keuangan & Perpindahan Saldo',
-                subtitle: 'Saldo Tunai vs Rekening, uang masuk/keluar, mutasi',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const OwnerFinanceScreen()));
-                },
-              ),
+              
               _menuTile(
                 icon: Icons.receipt_long_outlined,
                 title: 'Rincian Pengeluaran & Foto Nota',
@@ -176,3 +164,4 @@ class _OwnerShellScreenState extends State<OwnerShellScreen> {
     );
   }
 }
+

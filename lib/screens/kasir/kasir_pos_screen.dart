@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+﻿import '../../widgets/local_image_view.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
@@ -355,8 +355,8 @@ class _KasirPosScreenState extends State<KasirPosScreen> {
               color: AppColors.surfaceSoft,
               child: product.imageUrl != null &&
                       product.imageUrl!.isNotEmpty &&
-                      File(product.imageUrl!).existsSync()
-                  ? Image.file(File(product.imageUrl!), fit: BoxFit.cover)
+                      product.imageUrl!.isNotEmpty
+                  ? LocalImageView(path: product.imageUrl!, fit: BoxFit.cover)
                   : const Icon(Icons.cake_outlined,
                       color: AppColors.primary, size: 28),
             ),
@@ -517,3 +517,4 @@ class _KasirPosScreenState extends State<KasirPosScreen> {
     );
   }
 }
+

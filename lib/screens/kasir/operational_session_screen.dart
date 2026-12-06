@@ -14,68 +14,100 @@ class OperationalSessionScreen extends StatefulWidget {
 }
 
 class _OperationalSessionScreenState extends State<OperationalSessionScreen> {
-  final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _openingCtrl =
+      TextEditingController(text: '200.000');
+  final TextEditingController _closingCtrl = TextEditingController();
+  DateTime _selectedSessionDate = DateTime.now();
 
   @override
   void dispose() {
-    _amountCtrl.dispose();
+    _openingCtrl.dispose();
+    _closingCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _handleOpenSession() async {
-    final cash =
-        double.tryParse(_amountCtrl.text.replaceAll('.', '').trim()) ?? -1;
-    if (cash < 0) {
+  Future<void> _pickSessionDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedSessionDate,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: DateTime(2030, 12, 31),
+      helpText: 'Pilih Tanggal Sesi Operasional',
+    );
+    if (picked != null) {
+      setState(() => _selectedSessionDate = picked);
+    }
+  }
+
+  Future<void> _handleOpenSession(AppProvider provider) async {
+    final raw =
+        _openingCtrl.text.replaceAll('.', '').replaceAll(',', '').trim();
+    final amount = double.tryParse(raw) ?? -1;
+    if (amount < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Masukkan saldo awal tunai yang valid (minimal Rp 0).')),
+          content: Text('Masukkan nominal saldo awal tunai yang valid.'),
+          backgroundColor: AppColors.danger,
+        ),
       );
       return;
     }
-    final err = await context.read<AppProvider>().openDailySession(cash);
+
+    final err = await provider.openDailySession(
+      amount,
+      sessionDate: _selectedSessionDate,
+    );
     if (!mounted) return;
-    if (err != null) {
+    if (err == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: AppColors.danger),
+        SnackBar(
+          content: Text(
+            'Sesi operasional tanggal ${AppFormatters.dateShort(_selectedSessionDate)} berhasil dibuka.',
+          ),
+          backgroundColor: AppColors.success,
+        ),
       );
     } else {
-      _amountCtrl.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sesi operasional harian berhasil dibuka!'),
-          backgroundColor: AppColors.success,
+        SnackBar(
+          content: Text(err),
+          backgroundColor: AppColors.danger,
         ),
       );
     }
   }
 
-  Future<void> _handleCloseSession() async {
-    final actual =
-        double.tryParse(_amountCtrl.text.replaceAll('.', '').trim()) ?? -1;
+  Future<void> _handleCloseSession(AppProvider provider) async {
+    final raw =
+        _closingCtrl.text.replaceAll('.', '').replaceAll(',', '').trim();
+    final actual = double.tryParse(raw) ?? -1;
     if (actual < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Masukkan jumlah uang tunai fisik aktual di laci kasir.')),
+          content: Text('Masukkan jumlah uang tunai aktual di laci kas.'),
+          backgroundColor: AppColors.danger,
+        ),
       );
       return;
     }
-    final confirm = await showConfirmDeleteDialog(
-      context,
-      title: 'Tutup Sesi Operasional?',
-      message:
-          'Setelah sesi ditutup, kasir tidak dapat mencatat transaksi baru untuk hari ini.',
-      confirmText: 'Tutup Sesi',
-    );
-    if (!confirm || !mounted) return;
 
-    final err = await context.read<AppProvider>().closeDailySession(actual);
+    final err = await provider.closeDailySession(actual);
     if (!mounted) return;
-    if (err != null) {
+    if (err == null) {
+      _closingCtrl.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: AppColors.danger),
+        const SnackBar(
+          content: Text('Sesi operasional berhasil ditutup.'),
+          backgroundColor: AppColors.success,
+        ),
       );
     } else {
-      _amountCtrl.clear();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err),
+          backgroundColor: AppColors.danger,
+        ),
+      );
     }
   }
 
@@ -84,221 +116,294 @@ class _OperationalSessionScreenState extends State<OperationalSessionScreen> {
     final provider = context.watch<AppProvider>();
     final session = provider.activeSession;
     final isOpen = provider.hasOpenSession;
-    final expectedCash = provider.currentSessionExpectedCash;
-    final typedActual =
-        double.tryParse(_amountCtrl.text.replaceAll('.', '').trim()) ?? 0;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Sesi Operasional Harian')),
-      body: SingleChildScrollView(
+      body: ListView(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SoftHighlightCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        AppFormatters.dateFull(DateTime.now()),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 13),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: isOpen ? AppColors.successLight : AppColors.primaryLight,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      session != null
+                          ? AppFormatters.dateFull(session.sessionDate)
+                          : AppFormatters.dateFull(_selectedSessionDate),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
                       ),
-                      StatusPillBadge(
-                        text: isOpen ? 'Sesi Aktif' : 'Sesi Ditutup',
-                        backgroundColor: isOpen
-                            ? AppColors.successLight
-                            : AppColors.dangerLight,
-                        textColor:
-                            isOpen ? AppColors.success : AppColors.danger,
-                      ),
-                    ],
+                    ),
+                    StatusPillBadge(
+                      text: isOpen ? 'Sesi Aktif' : 'Sesi Ditutup',
+                      backgroundColor: isOpen
+                          ? AppColors.success.withValues(alpha: 0.15)
+                          : AppColors.dangerLight,
+                      textColor:
+                          isOpen ? AppColors.success : AppColors.danger,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isOpen
+                      ? 'Toko Sedang Beroperasi'
+                      : 'Toko Belum Dibuka / Sudah Tutup',
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    isOpen
-                        ? 'Kasir Siap Melayani Transaksi'
-                        : 'Toko Belum Dibuka / Sudah Tutup',
-                    style: const TextStyle(
-                        fontSize: 18,
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Setiap sesi mencatat kas awal, transaksi tunai, dan rekonsiliasi tutup kas.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (isOpen && session != null) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Ringkasan Sesi Aktif',
+                      style: TextStyle(
+                        fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Aturan toko: 1 sesi operasional per hari (buka pagi hingga tutup sore).',
-                    style:
-                        TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                  ),
-                ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _infoRow('Tanggal Sesi',
+                        AppFormatters.dateFull(session.sessionDate)),
+                    _infoRow('Dibuka Oleh', session.openedByName),
+                    _infoRow('Waktu Buka',
+                        '${AppFormatters.timeWib(session.openedAt)} WIB'),
+                    _infoRow('Saldo Awal Tunai',
+                        AppFormatters.rupiah(session.openingCash)),
+                    _infoRow(
+                      'Saldo Kas Seharusnya',
+                      AppFormatters.rupiah(provider.currentSessionExpectedCash),
+                      isBold: true,
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 16),
-
-            if (!isOpen && session == null) ...[
-              // Form Buka Sesi
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tutup Sesi Operasional',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Hitung total uang tunai fisik di laci kas sebelum menutup sesi.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _closingCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [ThousandsSeparatorInputFormatter()],
+                      decoration: const InputDecoration(
+                        labelText: 'Uang Tunai Aktual di Laci *',
+                        prefixText: 'Rp  ',
+                        hintText: '250.000',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                      ),
+                      onPressed: provider.isSubmitting
+                          ? null
+                          : () => _handleCloseSession(provider),
+                      icon: const Icon(Icons.lock_outline_rounded),
+                      label: const Text('Tutup Sesi Sekarang'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ] else ...[
+            if (session != null) ...[
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Buka Sesi Operasional Baru',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 4),
                       const Text(
-                        'Masukkan modal uang tunai awal di laci kasir.',
+                        'Laporan Penutupan Sesi Sebelumnya',
                         style: TextStyle(
-                            fontSize: 12, color: AppColors.textSecondary),
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 14),
-                      TextField(
-                        controller: _amountCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Saldo Awal Uang Tunai',
-                          prefixText: 'Rp ',
-                          hintText: 'Contoh: 300000',
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: _handleOpenSession,
-                        icon: const Icon(Icons.lock_open_rounded),
-                        label: const Text('Buka Sesi Sekarang'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ] else if (isOpen && session != null) ...[
-              // Ringkasan Sesi Aktif & Form Tutup Sesi
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Ringkasan Kas Fisik Berjalan',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 12),
-                      _row('Waktu Buka',
-                          AppFormatters.timeWib(session.openedAt)),
-                      _row('Saldo Awal Tunai',
+                      _infoRow('Tanggal Sesi',
+                          AppFormatters.dateFull(session.sessionDate)),
+                      _infoRow('Saldo Awal Tunai',
                           AppFormatters.rupiah(session.openingCash)),
-                      _row('Saldo Kas Seharusnya (Tunai)',
-                          AppFormatters.rupiah(expectedCash),
-                          bold: true),
-                      const SizedBox(height: 6),
-                      const Text(
-                        '* Pembayaran QRIS/Transfer tidak dihitung sebagai uang fisik laci.',
-                        style: TextStyle(
-                            fontSize: 11, color: AppColors.textSecondary),
-                      ),
-                      const Divider(height: 24),
-                      const Text('Penutupan Sesi (Akhir Hari)',
-                          style: TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _amountCtrl,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'Jumlah Uang Tunai Aktual di Laci',
-                          prefixText: 'Rp ',
-                        ),
-                      ),
-                      if (_amountCtrl.text.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: (typedActual - expectedCash) == 0
-                                ? AppColors.successLight
-                                : AppColors.warningLight,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Estimasi Selisih Kas:',
-                                  style:
-                                      TextStyle(fontWeight: FontWeight.w700)),
-                              Text(
-                                AppFormatters.rupiah(
-                                    typedActual - expectedCash),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.danger),
-                        onPressed: _handleCloseSession,
-                        icon: const Icon(Icons.lock_outline_rounded),
-                        label: const Text('Tutup Sesi Operasional'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ] else if (session != null) ...[
-              // Sesi Sudah Ditutup
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Laporan Penutupan Sesi Hari Ini',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 12),
-                      _row('Saldo Awal Tunai',
-                          AppFormatters.rupiah(session.openingCash)),
-                      _row('Saldo Kas Seharusnya',
+                      _infoRow('Saldo Kas Seharusnya',
                           AppFormatters.rupiah(session.expectedCash)),
-                      _row('Uang Tunai Aktual',
+                      _infoRow('Uang Tunai Aktual',
                           AppFormatters.rupiah(session.actualCash ?? 0)),
-                      _row('Selisih Kas',
-                          AppFormatters.rupiah(session.cashDifference ?? 0),
-                          bold: true),
+                      _infoRow(
+                        'Selisih Kas',
+                        AppFormatters.rupiah(session.cashDifference ?? 0),
+                        isBold: true,
+                      ),
                     ],
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
             ],
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Buka Sesi Operasional Baru',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Pilih tanggal kalender dan masukkan modal awal uang tunai di laci kas.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Tanggal Sesi Operasional *',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    InkWell(
+                      onTap: _pickSessionDate,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.calendar_month_rounded,
+                                color: AppColors.primary, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                AppFormatters.dateFull(_selectedSessionDate),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const Text(
+                              'Ubah Tanggal',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _openingCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [ThousandsSeparatorInputFormatter()],
+                      decoration: const InputDecoration(
+                        labelText: 'Saldo Awal Tunai *',
+                        prefixText: 'Rp  ',
+                        hintText: '200.000',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ElevatedButton.icon(
+                      onPressed: provider.isSubmitting
+                          ? null
+                          : () => _handleOpenSession(provider),
+                      icon: const Icon(Icons.storefront_rounded),
+                      label: const Text('Buka Sesi Operasional'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _row(String k, String v, {bool bold = false}) {
+  Widget _infoRow(String label, String value, {bool isBold = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(k,
-              style: const TextStyle(
-                  fontSize: 13, color: AppColors.textSecondary)),
-          Text(v,
-              style: TextStyle(
-                  fontSize: bold ? 15 : 13,
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-                  color: AppColors.textPrimary)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: isBold ? FontWeight.w800 : FontWeight.w700,
+            ),
+          ),
         ],
       ),
     );

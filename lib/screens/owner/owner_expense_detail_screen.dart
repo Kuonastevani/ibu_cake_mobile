@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+﻿import '../../widgets/local_image_view.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
@@ -39,10 +39,10 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
             Text('Dicatat oleh: ${e.userName}'),
             const SizedBox(height: 12),
             if (e.receiptImageUrl != null &&
-                File(e.receiptImageUrl!).existsSync())
+                e.receiptImageUrl!.isNotEmpty)
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.file(File(e.receiptImageUrl!),
+                child: LocalImageView(path: e.receiptImageUrl!,
                     height: 240, width: double.infinity, fit: BoxFit.cover),
               )
             else
@@ -193,12 +193,11 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
                             ],
                           ),
                           if (e.receiptImageUrl != null &&
-                              File(e.receiptImageUrl!).existsSync()) ...[
+                              e.receiptImageUrl!.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(14),
-                              child: Image.file(
-                                File(e.receiptImageUrl!),
+                              child: LocalImageView(path: e.receiptImageUrl!,
                                 height: 150,
                                 width: double.infinity,
                                 fit: BoxFit.cover,
@@ -220,3 +219,4 @@ class _OwnerExpenseDetailScreenState extends State<OwnerExpenseDetailScreen> {
     );
   }
 }
+
