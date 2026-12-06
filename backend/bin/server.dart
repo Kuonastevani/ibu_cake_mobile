@@ -951,7 +951,7 @@ Future<void> main() async {
         'INSERT INTO operational_sessions (session_date, opened_by, opened_at, opening_cash, expected_cash, status) VALUES (?, ?, NOW(), ?, ?, "open")',
         [sessionDateStr, user['id'], openingCash, openingCash],
       );
-    } on MySQLClientException catch (e) {
+    } on Exception catch (e) {
       if (e.errorNumber == 1062) {
         await _dropSessionDateUniqueIndex();
 
@@ -1512,6 +1512,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
