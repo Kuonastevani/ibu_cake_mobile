@@ -9,7 +9,32 @@ import 'package:shelf_router/shelf_router.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
-late MySqlConnection db;
+class _DbWrapper {
+  MySqlConnection? _conn;
+
+  Future<MySqlConnection> _getConn() async {
+    if (_conn != null) return _conn!;
+    await db.query('SELECT 1');
+    return _conn!;
+  }
+
+  Future<Results> query(String sql, [List<Object?>? values]) async {
+    try {
+      final conn = await _getConn();
+      return await conn.query(sql, values);
+    } catch (e) {
+      stdout.writeln('DB reconnect triggered: $e');
+      try {
+        await _conn?.close();
+      } catch (_) {}
+      _conn = null;
+      final conn = await _getConn();
+      return await conn.query(sql, values);
+    }
+  }
+}
+
+final db = _DbWrapper();
 
 const String _cloudinaryCloudName = 'eco4aq1z';
 const String _cloudinaryApiKey = 'ISI_API_KEY_KAMU';
@@ -190,21 +215,7 @@ Future<void> _dropSessionDateUniqueIndex() async {
 }
 
 Future<void> main() async {
-  final dbHost = Platform.environment['DB_HOST'] ?? '127.0.0.1';
-  final dbPort =
-      int.tryParse(Platform.environment['DB_PORT'] ?? '3306') ?? 3306;
-  final dbUser = Platform.environment['DB_USER'] ?? 'root';
-  final dbPass = Platform.environment['DB_PASS'];
-  final dbName = Platform.environment['DB_NAME'] ?? 'rumah_ibu_cake';
-
-  db = await MySqlConnection.connect(ConnectionSettings(
-    host: dbHost,
-    port: dbPort,
-    user: dbUser,
-    password: (dbPass == null || dbPass.isEmpty) ? null : dbPass,
-    db: dbName,
-    useSSL: (Platform.environment['DB_SSL'] ?? (dbHost != '127.0.0.1' && dbHost != 'localhost' ? 'true' : 'false')) == 'true',
-  ));
+  await db.query('SELECT 1');
 
   await _dropSessionDateUniqueIndex();
 
@@ -1438,6 +1449,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
