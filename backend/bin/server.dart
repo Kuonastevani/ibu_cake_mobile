@@ -337,6 +337,198 @@ Future<void> main() async {
     });
   });
 
+  router.get('/api/users', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json({'message': 'Hanya Owner yang dapat mengelola akun.'},
+          status: 403);
+    }
+    final rows = await db.query(
+      'SELECT id, staff_code, name, role, is_active FROM users WHERE is_active = 1 ORDER BY id ASC',
+    );
+    return _json({
+      'data': rows
+          .map((r) => {
+                'id': _i(r['id']),
+                'staff_code': _s(r['staff_code']),
+                'name': _s(r['name']),
+                'role': _s(r['role']),
+                'is_active': _i(r['is_active']) == 1,
+              })
+          .toList()
+    });
+  });
+
+  router.put('/api/users/<id>/password', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json(
+          {'message': 'Hanya Owner yang diizinkan mengubah password.'},
+          status: 403);
+    }
+
+    final targetId = int.tryParse(id) ?? 0;
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final newPassword = _s(body['new_password']).trim();
+
+    if (newPassword.length < 4) {
+      return _json({'message': 'Password baru minimal 4 karakter.'},
+          status: 400);
+    }
+
+    final rows = await db.query(
+      'SELECT id, staff_code, name, role FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
+      [targetId],
+    );
+    if (rows.isEmpty) {
+      return _json({'message': 'Akun pengguna tidak ditemukan.'}, status: 404);
+    }
+
+    final target = rows.first;
+    final hashed = _sha256(newPassword);
+    await db.query(
+      'UPDATE users SET pin_hash = ? WHERE id = ?',
+      [hashed, targetId],
+    );
+
+    final targetName = _s(target['name']);
+    final targetCode = _s(target['staff_code']);
+    await _writeLog(
+      user['id'],
+      user['role'],
+      'UPDATE_PASSWORD',
+      'user',
+      targetId,
+      'Owner mengubah password akun $targetName ($targetCode).',
+    );
+
+    return _json({'message': 'Password untuk $targetName berhasil diperbarui.'});
+  });
+
+  router.put('/api/users/<id>', (Request req, String id) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json(
+          {'message': 'Hanya Owner yang dapat mengubah data akun.'},
+          status: 403);
+    }
+
+    final targetId = int.tryParse(id) ?? 0;
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final newName = _s(body['name']).trim();
+    final newPassword = _s(body['new_password']).trim();
+
+    if (newName.isEmpty) {
+      return _json({'message': 'Nama pengguna tidak boleh kosong.'},
+          status: 400);
+    }
+    if (newPassword.isNotEmpty && newPassword.length < 4) {
+      return _json({'message': 'Password baru minimal 4 karakter.'},
+          status: 400);
+    }
+
+    final rows = await db.query(
+      'SELECT id, staff_code, name, role FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
+      [targetId],
+    );
+    if (rows.isEmpty) {
+      return _json({'message': 'Akun pengguna tidak ditemukan.'}, status: 404);
+    }
+
+    final target = rows.first;
+    final targetCode = _s(target['staff_code']);
+
+    if (newPassword.isNotEmpty) {
+      await db.query(
+        'UPDATE users SET name = ?, pin_hash = ? WHERE id = ?',
+        [newName, _sha256(newPassword), targetId],
+      );
+    } else {
+      await db.query(
+        'UPDATE users SET name = ? WHERE id = ?',
+        [newName, targetId],
+      );
+    }
+
+    final passNote =
+        newPassword.isNotEmpty ? ' beserta password barunya' : '';
+    await _writeLog(
+      user['id'],
+      user['role'],
+      'UPDATE_USER',
+      'user',
+      targetId,
+      'Owner memperbarui profil akun $targetCode menjadi "$newName"$passNote.',
+    );
+
+    return _json({
+      'message': 'Data akun $newName berhasil diperbarui.',
+      'user': {
+        'id': targetId,
+        'staff_code': targetCode,
+        'name': newName,
+        'role': _s(target['role']),
+      }
+    });
+  });
+
+  router.post('/api/admin/reset-test-data', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null || user['role'] != 'owner') {
+      return _json(
+          {'message': 'Akses ditolak. Hanya Owner yang diizinkan.'},
+          status: 403);
+    }
+
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final ownerPassword = _s(body['owner_password']).trim();
+    if (ownerPassword.isEmpty) {
+      return _json({'message': 'Masukkan password Owner untuk konfirmasi.'},
+          status: 400);
+    }
+
+    final ownerRows = await db.query(
+      'SELECT id, name, pin_hash FROM users WHERE id = ? AND role = ? LIMIT 1',
+      [user['id'], 'owner'],
+    );
+    if (ownerRows.isEmpty) {
+      return _json({'message': 'Akun Owner tidak valid.'}, status: 403);
+    }
+
+    final storedHash = _s(ownerRows.first['pin_hash']);
+    final valid =
+        storedHash == _sha256(ownerPassword) || storedHash == ownerPassword;
+    if (!valid) {
+      return _json({'message': 'Password Owner salah. Reset dibatalkan.'},
+          status: 401);
+    }
+
+    await db.query('SET FOREIGN_KEY_CHECKS = 0');
+    await db.query('TRUNCATE TABLE transaction_details');
+    await db.query('TRUNCATE TABLE transactions');
+    await db.query('TRUNCATE TABLE expenses');
+    await db.query('TRUNCATE TABLE financial_movements');
+    await db.query('TRUNCATE TABLE stock_movements');
+    await db.query('TRUNCATE TABLE operational_sessions');
+    await db.query('TRUNCATE TABLE activity_logs');
+    await db.query('UPDATE financial_accounts SET current_balance = 0');
+    await db.query('SET FOREIGN_KEY_CHECKS = 1');
+
+    await _writeLog(
+      user['id'],
+      user['role'],
+      'RESET_TEST_DATA',
+      'system',
+      0,
+      'Owner melakukan pembersihan data uji coba (reset operasional ke 0).',
+    );
+
+    return _json({
+      'message':
+          'Seluruh data transaksi, sesi, kas, dan riwayat uji coba berhasil dibersihkan ke 0.'
+    });
+  });
+
   // ================= PRODUCTS & STOCK =================
   router.get('/api/products', (Request req) async {
     final rows = await db.query('''
@@ -1245,6 +1437,8 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
+
 
 
 

@@ -959,8 +959,95 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<List<dynamic>> fetchManagedUsers() async {
+    if (!isOwner || !_backendOnline) return [];
+    final res = await _api.get('/users');
+    final list = res['data'] as List<dynamic>? ?? [];
+    return list;
+  }
+
+  Future<String?> updateAccountPassword({
+    required int targetUserId,
+    required String newPassword,
+  }) async {
+    if (!isOwner) return 'Hanya Owner yang dapat mengubah password.';
+    if (newPassword.trim().length < 4) {
+      return 'Password baru minimal 4 karakter.';
+    }
+    if (!_backendOnline) {
+      return 'Server backend sedang offline. Hubungkan ke server untuk mengganti password.';
+    }
+    try {
+      await _api.put('/users/$targetUserId/password', {
+        'new_password': newPassword.trim(),
+      });
+      await syncAllFromBackend();
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  Future<String?> updateAccountProfile({
+    required int targetUserId,
+    required String newName,
+    String newPassword = '',
+  }) async {
+    if (!isOwner) return 'Hanya Owner yang dapat mengubah data akun.';
+    if (newName.trim().isEmpty) return 'Nama akun tidak boleh kosong.';
+    if (newPassword.trim().isNotEmpty && newPassword.trim().length < 4) {
+      return 'Password baru minimal 4 karakter.';
+    }
+    if (!_backendOnline) {
+      return 'Server backend sedang offline.';
+    }
+    try {
+      await _api.put('/users/$targetUserId', {
+        'name': newName.trim(),
+        'new_password': newPassword.trim(),
+      });
+      if (_currentUser != null && _currentUser!.id == targetUserId) {
+        _currentUser = UserModel(
+          id: _currentUser!.id,
+          staffCode: _currentUser!.staffCode,
+          name: newName.trim(),
+          role: _currentUser!.role,
+          isActive: _currentUser!.isActive,
+        );
+      }
+      await syncAllFromBackend();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  Future<String?> resetTestData(String ownerPassword) async {
+    if (!isOwner) return 'Hanya Owner yang dapat melakukan reset data.';
+    if (ownerPassword.trim().isEmpty) {
+      return 'Masukkan password Owner terlebih dahulu.';
+    }
+    if (!_backendOnline) {
+      return 'Server backend sedang offline.';
+    }
+    try {
+      await _api.post('/admin/reset-test-data', {
+        'owner_password': ownerPassword.trim(),
+      });
+      await syncAllFromBackend();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
   Future<void> syncAll() => syncAllFromBackend();
 }
+
+
+
 
 
 
