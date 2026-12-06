@@ -14,7 +14,25 @@ class _DbWrapper {
 
   Future<MySqlConnection> _getConn() async {
     if (_conn != null) return _conn!;
-    await db.query('SELECT 1');
+    final dbHost = Platform.environment['DB_HOST'] ?? '127.0.0.1';
+    final dbPort =
+        int.tryParse(Platform.environment['DB_PORT'] ?? '3306') ?? 3306;
+    final dbUser = Platform.environment['DB_USER'] ?? 'root';
+    final dbPass = Platform.environment['DB_PASS'];
+    final dbName = Platform.environment['DB_NAME'] ?? 'rumah_ibu_cake';
+
+    _conn = await MySqlConnection.connect(ConnectionSettings(
+      host: dbHost,
+      port: dbPort,
+      user: dbUser,
+      password: (dbPass == null || dbPass.isEmpty) ? null : dbPass,
+      db: dbName,
+      useSSL: (Platform.environment['DB_SSL'] ??
+              (dbHost != '127.0.0.1' && dbHost != 'localhost'
+                  ? 'true'
+                  : 'false')) ==
+          'true',
+    ));
     return _conn!;
   }
 
@@ -1449,6 +1467,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
