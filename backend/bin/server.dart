@@ -952,7 +952,7 @@ Future<void> main() async {
         [sessionDateStr, user['id'], openingCash, openingCash],
       );
     } on Exception catch (e) {
-      if (e.errorNumber == 1062) {
+      if (e.toString().contains('1062') || e.toString().toLowerCase().contains('duplicate')) {
         await _dropSessionDateUniqueIndex();
 
   // Koreksi tanggal transaksi & sesi 5 Des 2026 vs 6 Des 2026
@@ -1512,6 +1512,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
