@@ -1507,7 +1507,7 @@ Future<void> main() async {
       return (Request req) {
         final path = req.url.path;
         if (!path.startsWith('api/') && path != 'api' && !path.startsWith('uploads/')) {
-          final updatedUri = req.requestedUri.replace(path: '/api/');
+          final updatedUri = req.requestedUri.replace(path: '/api/$path');
           req = Request(
             req.method,
             updatedUri,
@@ -1522,7 +1522,6 @@ Future<void> main() async {
       };
     };
   }
-
   final handler = const Pipeline()
       .addMiddleware(corsHeaders())
       .addMiddleware(logRequests())
