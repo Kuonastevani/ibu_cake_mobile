@@ -1,4 +1,4 @@
-﻿import 'dart:collection';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -1502,9 +1502,31 @@ Future<void> main() async {
     });
   });
 
+  Middleware apiPrefixAlias() {
+    return (Handler innerHandler) {
+      return (Request req) {
+        final path = req.url.path;
+        if (!path.startsWith('api/') && path != 'api' && !path.startsWith('uploads/')) {
+          final updatedUri = req.requestedUri.replace(path: '/api/');
+          req = Request(
+            req.method,
+            updatedUri,
+            headers: req.headers,
+            body: req.read(),
+            context: req.context,
+            encoding: req.encoding,
+            protocolVersion: req.protocolVersion,
+          );
+        }
+        return innerHandler(req);
+      };
+    };
+  }
+
   final handler = const Pipeline()
       .addMiddleware(corsHeaders())
       .addMiddleware(logRequests())
+      .addMiddleware(apiPrefixAlias())
       .addHandler(router.call);
 
   final port = int.tryParse(Platform.environment['PORT'] ?? '8080') ?? 8080;
