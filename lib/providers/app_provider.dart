@@ -991,12 +991,21 @@ class AppProvider extends ChangeNotifier {
   Future<String?> updateAccountProfile({
     required int targetUserId,
     required String newName,
+    String oldPassword = '',
     String newPassword = '',
   }) async {
     if (!isOwner) return 'Hanya Owner yang dapat mengubah data akun.';
     if (newName.trim().isEmpty) return 'Nama akun tidak boleh kosong.';
-    if (newPassword.trim().isNotEmpty && newPassword.trim().length < 4) {
-      return 'Password baru minimal 4 karakter.';
+    if (newPassword.trim().isNotEmpty) {
+      if (oldPassword.trim().isEmpty) {
+        return 'Masukkan password lama terlebih dahulu.';
+      }
+      if (newPassword.trim().length < 4) {
+        return 'Password baru minimal 4 karakter.';
+      }
+      if (oldPassword.trim() == newPassword.trim()) {
+        return 'Password baru harus berbeda dari password lama.';
+      }
     }
     if (!_backendOnline) {
       return 'Server backend sedang offline.';
@@ -1004,6 +1013,7 @@ class AppProvider extends ChangeNotifier {
     try {
       await _api.put('/users/$targetUserId', {
         'name': newName.trim(),
+        'old_password': oldPassword.trim(),
         'new_password': newPassword.trim(),
       });
       if (_currentUser != null && _currentUser!.id == targetUserId) {
@@ -1045,6 +1055,7 @@ class AppProvider extends ChangeNotifier {
 
   Future<void> syncAll() => syncAllFromBackend();
 }
+
 
 
 

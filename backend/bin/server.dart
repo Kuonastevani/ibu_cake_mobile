@@ -203,6 +203,7 @@ Future<void> main() async {
     user: dbUser,
     password: (dbPass == null || dbPass.isEmpty) ? null : dbPass,
     db: dbName,
+    useSSL: (Platform.environment['DB_SSL'] ?? (dbHost != '127.0.0.1' && dbHost != 'localhost' ? 'true' : 'false')) == 'true',
   ));
 
   await _dropSessionDateUniqueIndex();
@@ -214,16 +215,7 @@ Future<void> main() async {
       SET session_date = '2026-12-05'
       WHERE id IN (1, 6, 7, 8) AND DATE(session_date) != '2026-12-05'
     ''');
-    await db.query('''
-      UPDATE transactions
-      SET created_at = CONCAT('2026-12-05 ', TIME(created_at))
-      WHERE id <= 7 AND DATE(created_at) != '2026-12-05'
-    ''');
-    await db.query('''
-      UPDATE transactions
-      SET created_at = CONCAT('2026-12-06 ', TIME(created_at))
-      WHERE id >= 8 AND DATE(created_at) != '2026-12-06'
-    ''');
+    // Migrasi tanggal lama dinonaktifkan agar tanggal historis tetap terjaga
   } catch (_) {}
 
 
@@ -416,19 +408,16 @@ Future<void> main() async {
     final targetId = int.tryParse(id) ?? 0;
     final body = jsonDecode(await req.readAsString()) as JsonMap;
     final newName = _s(body['name']).trim();
+    final oldPassword = _s(body['old_password']).trim();
     final newPassword = _s(body['new_password']).trim();
 
     if (newName.isEmpty) {
       return _json({'message': 'Nama pengguna tidak boleh kosong.'},
           status: 400);
     }
-    if (newPassword.isNotEmpty && newPassword.length < 4) {
-      return _json({'message': 'Password baru minimal 4 karakter.'},
-          status: 400);
-    }
 
     final rows = await db.query(
-      'SELECT id, staff_code, name, role FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
+      'SELECT id, staff_code, name, role, pin_hash FROM users WHERE id = ? AND is_active = 1 LIMIT 1',
       [targetId],
     );
     if (rows.isEmpty) {
@@ -437,8 +426,28 @@ Future<void> main() async {
 
     final target = rows.first;
     final targetCode = _s(target['staff_code']);
+    final storedHash = _s(target['pin_hash']);
 
     if (newPassword.isNotEmpty) {
+      if (oldPassword.isEmpty) {
+        return _json({'message': 'Masukkan password lama terlebih dahulu.'},
+            status: 400);
+      }
+      final isOldValid =
+          storedHash == _sha256(oldPassword) || storedHash == oldPassword;
+      if (!isOldValid) {
+        return _json({'message': 'Password lama tidak sesuai.'}, status: 401);
+      }
+      if (newPassword.length < 4) {
+        return _json({'message': 'Password baru minimal 4 karakter.'},
+            status: 400);
+      }
+      if (oldPassword == newPassword) {
+        return _json(
+            {'message': 'Password baru tidak boleh sama dengan password lama.'},
+            status: 400);
+      }
+
       await db.query(
         'UPDATE users SET name = ?, pin_hash = ? WHERE id = ?',
         [newName, _sha256(newPassword), targetId],
@@ -879,16 +888,7 @@ Future<void> main() async {
       SET session_date = '2026-12-05'
       WHERE id IN (1, 6, 7, 8) AND DATE(session_date) != '2026-12-05'
     ''');
-    await db.query('''
-      UPDATE transactions
-      SET created_at = CONCAT('2026-12-05 ', TIME(created_at))
-      WHERE id <= 7 AND DATE(created_at) != '2026-12-05'
-    ''');
-    await db.query('''
-      UPDATE transactions
-      SET created_at = CONCAT('2026-12-06 ', TIME(created_at))
-      WHERE id >= 8 AND DATE(created_at) != '2026-12-06'
-    ''');
+    // Migrasi tanggal lama dinonaktifkan agar tanggal historis tetap terjaga
   } catch (_) {}
 
 
@@ -1433,10 +1433,14 @@ Future<void> main() async {
       .addMiddleware(logRequests())
       .addHandler(router.call);
 
-  final server = await io.serve(handler, InternetAddress.anyIPv4, 8080);
+  final port = int.tryParse(Platform.environment['PORT'] ?? '8080') ?? 8080;
+  final server = await io.serve(handler, InternetAddress.anyIPv4, port);
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
+
+
 
 
 
