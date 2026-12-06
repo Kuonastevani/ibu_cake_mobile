@@ -936,9 +936,32 @@ class AppProvider extends ChangeNotifier {
     }
 
     notifyListeners();
+    try {
+      final movRes = await _api.get('/stock-movements');
+      final movList = movRes['data'] as List<dynamic>? ?? [];
+      _stockMovements
+        ..clear()
+        ..addAll(movList.map((e) => StockMovementModel.fromJson(
+            Map<String, dynamic>.from(e as Map))));
+    } catch (_) {}
+
+    if (isOwner) {
+      try {
+        final logRes = await _api.get('/activity-logs');
+        final logList = logRes['data'] as List<dynamic>? ?? [];
+        _activityLogs
+          ..clear()
+          ..addAll(logList.map((e) => ActivityLogModel.fromJson(
+              Map<String, dynamic>.from(e as Map))));
+      } catch (_) {}
+    }
+
+    notifyListeners();
   }
 
-  Future<void> syncAll() => syncAllFromBackend();}
+  Future<void> syncAll() => syncAllFromBackend();
+}
+
 
 
 

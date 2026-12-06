@@ -1190,6 +1190,24 @@ Future<void> main() async {
     });
   });
 
+  router.post('/api/activity-logs', (Request req) async {
+    final user = await _authUser(req);
+    if (user == null) return _json({'message': 'Unauthorized'}, status: 401);
+    final body = jsonDecode(await req.readAsString()) as JsonMap;
+    final action = _s(body['action_type']).trim().isEmpty
+        ? 'ACTIVITY'
+        : _s(body['action_type']).trim();
+    final entity = _s(body['entity_type']).trim().isEmpty
+        ? 'system'
+        : _s(body['entity_type']).trim();
+    final desc = _s(body['description']).trim();
+    if (desc.isEmpty) {
+      return _json({'message': 'Deskripsi log kosong'}, status: 400);
+    }
+    await _writeLog(user['id'], user['role'], action, entity, null, desc);
+    return _json({'message': 'Log tersimpan'}, status: 201);
+  });
+
   router.get('/api/activity-logs', (Request req) async {
     final user = await _authUser(req);
     if (user == null || user['role'] != 'owner') {
@@ -1227,6 +1245,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
