@@ -1290,14 +1290,14 @@ Future<void> main() async {
     final isOwner = user['role'] == 'owner';
     final rows = isOwner
         ? await db.query('''
-            SELECT e.*, c.name AS category, u.name AS user_name
+            SELECT e.*, c.name AS category, u.name AS user_name, u.role AS created_by_role
             FROM expenses e
             JOIN expense_categories c ON c.id = e.category_id
             JOIN users u ON u.id = e.user_id
             ORDER BY e.id DESC
           ''')
         : await db.query('''
-            SELECT e.*, c.name AS category, u.name AS user_name
+            SELECT e.*, c.name AS category, u.name AS user_name, u.role AS created_by_role
             FROM expenses e
             JOIN expense_categories c ON c.id = e.category_id
             JOIN users u ON u.id = e.user_id
@@ -1312,6 +1312,7 @@ Future<void> main() async {
                 'session_id': _i(r['session_id']),
                 'user_id': _i(r['user_id']),
                 'user_name': _s(r['user_name']),
+                'created_by_role': _s(r['created_by_role']),
                 'category': _s(r['category']),
                 'title': _s(r['title']),
                 'amount': _d(r['amount']),
@@ -1579,6 +1580,7 @@ Future<void> main() async {
   stdout.writeln(
       'Rumah Ibu Cake REST API aktif di http://${server.address.host}:${server.port}');
 }
+
 
 
 
