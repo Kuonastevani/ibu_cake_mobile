@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../core/constants/api_config.dart';
 
@@ -14,6 +14,7 @@ class ApiException implements Exception {
 }
 
 class ApiService {
+  final http.Client _client = http.Client();
   String? _token;
 
   void setToken(String? token) {
@@ -27,26 +28,34 @@ class ApiService {
           'Authorization': 'Bearer $_token',
       };
 
-  Future<JsonObject> get(String path) async {
+  /// Pemanasan koneksi TCP/TLS & server Railway di latar belakang
+  void warmUp() {
+    _client
+        .get(Uri.parse('${ApiConfig.baseUrl}/products'), headers: _headers)
+        .timeout(const Duration(seconds: 8))
+        .then((_) {}, onError: (_) {});
+  }
+
+  Future<JsonObject> get(String path, {Duration? timeout}) async {
     try {
-      final res = await http
+      final res = await _client
           .get(Uri.parse('${ApiConfig.baseUrl}$path'), headers: _headers)
-          .timeout(ApiConfig.timeout);
+          .timeout(timeout ?? ApiConfig.timeout);
       return _handleResponse(res);
     } catch (e) {
       throw ApiException('Gagal terhubung ke server: $e');
     }
   }
 
-  Future<JsonObject> post(String path, JsonObject body) async {
+  Future<JsonObject> post(String path, JsonObject body, {Duration? timeout}) async {
     try {
-      final res = await http
+      final res = await _client
           .post(
             Uri.parse('${ApiConfig.baseUrl}$path'),
             headers: _headers,
             body: jsonEncode(body),
           )
-          .timeout(ApiConfig.timeout);
+          .timeout(timeout ?? ApiConfig.timeout);
       return _handleResponse(res);
     } catch (e) {
       throw ApiException('Gagal mengirim data: $e');
@@ -55,7 +64,7 @@ class ApiService {
 
   Future<JsonObject> put(String path, JsonObject body) async {
     try {
-      final res = await http
+      final res = await _client
           .put(
             Uri.parse('${ApiConfig.baseUrl}$path'),
             headers: _headers,
@@ -70,7 +79,7 @@ class ApiService {
 
   Future<JsonObject> delete(String path) async {
     try {
-      final res = await http
+      final res = await _client
           .delete(Uri.parse('${ApiConfig.baseUrl}$path'), headers: _headers)
           .timeout(ApiConfig.timeout);
       return _handleResponse(res);
@@ -90,6 +99,5 @@ class ApiService {
       decoded['message']?.toString() ?? 'Terjadi kesalahan (${res.statusCode})',
       statusCode: res.statusCode,
     );
-  }}
-
-
+  }
+}

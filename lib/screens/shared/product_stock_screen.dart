@@ -1,4 +1,4 @@
-﻿import 'dart:typed_data';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -23,6 +23,7 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
   late int _tab;
   String _searchQuery = '';
   String _stockFilter = 'Semua';
+  bool _isSyncingProducts = false;
 
   @override
   void initState() {
@@ -647,6 +648,36 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
     );
   }
 
+  Future<void> _handleSyncProducts() async {
+    if (_isSyncingProducts) return;
+    setState(() => _isSyncingProducts = true);
+    try {
+      final provider = context.read<AppProvider>();
+      await provider.refreshProducts();
+      if (!mounted) return;
+      final count = provider.products.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Produk berhasil disinkronkan ($count item).'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal sinkronkan produk: $msg'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncingProducts = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AppProvider>();
@@ -665,8 +696,14 @@ class _ProductStockScreenState extends State<ProductStockScreen> {
         actions: [
           IconButton(
             tooltip: 'Sinkronkan Produk',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => context.read<AppProvider>().refreshProducts(),
+            onPressed: _isSyncingProducts ? null : _handleSyncProducts,
+            icon: _isSyncingProducts
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  )
+                : const Icon(Icons.refresh_rounded),
           ),
         ],
       ),
